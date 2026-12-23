@@ -22,7 +22,14 @@ async function seedArchives() {
     }),
     "utf8",
   )
-  await writeFile(join(skillDir, "html", "latest.html"), "<html><body><h1>Skill viewer</h1></body></html>", "utf8")
+  await writeFile(
+    join(skillDir, "html", "latest.html"),
+    "<html><body><h1>Skill viewer</h1></body></html>",
+    "utf8",
+  )
+  await mkdir(join(skillDir, "sources", "references"), { recursive: true })
+  await writeFile(join(skillDir, "sources", "SKILL.md"), "# Original skill\n\nOriginal skill body.\n", "utf8")
+  await writeFile(join(skillDir, "sources", "references", "layouts.md"), "# Original layouts\n", "utf8")
   await mkdir(join(repliesRoot, replyHash), { recursive: true })
   await writeFile(
     join(repliesRoot, "history.json"),
@@ -42,6 +49,11 @@ async function seedArchives() {
   await writeFile(
     join(repliesRoot, replyHash, "translation.md"),
     "# رد مترجم\n\n```kotlin\nval count = 1\n```\n",
+    "utf8",
+  )
+  await writeFile(
+    join(repliesRoot, replyHash, "source.md"),
+    "# Original reply\n\nOriginal body with `code`.\n",
     "utf8",
   )
   return { root, skillsRoot, repliesRoot, settingsFile: join(root, "settings.json") }
@@ -124,6 +136,12 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
   assert.match(html, /id="settings-modal"/)
   assert.match(html, /id="theme-options"/)
   assert.match(html, /id="tab-options"/)
+  assert.match(html, /id="preview-panel"/)
+  assert.match(html, /id="preview-text"/)
+  assert.match(html, /id="preview-toggle"/)
+  assert.match(html, /id="mode-toggle"/)
+  assert.match(html, /data-view-mode="translated"/)
+  assert.match(html, /data-view-mode="original"/)
   assert.match(html, /data-theme="dark"/)
   assert.match(html, /new EventSource\("\/events"\)/)
   assert.match(html, /content-frame/)
@@ -133,22 +151,36 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
 
   const state = await (await fetch(new URL("/api/state", dashboard.url))).json()
   assert.equal(state.active, null)
-  assert.deepEqual(state.settings, { theme: "dark", defaultTab: "all", autoSelectLatest: true })
+  assert.deepEqual(state.settings, {
+    theme: "dark",
+    defaultTab: "all",
+    autoSelectLatest: true,
+    previewBeforeTranslate: true,
+  })
   assert.deepEqual(state.skills, [
     {
       id: "jetpack-compose-performance",
       fileCount: 2,
       updatedAt: "2026-12-23T12:00:00.000Z",
+      hasOriginal: true,
     },
   ])
   assert.equal(state.replies.length, 1)
   assert.equal(state.replies[0].sourceHash, replyHash)
+  assert.equal(state.replies[0].hasOriginal, true)
   assert.match(state.replies[0].preview, /رد مترجم/)
 
   const skillResponse = await fetch(new URL("/content/skill/jetpack-compose-performance", dashboard.url))
   assert.equal(skillResponse.status, 200)
   assert.match(await skillResponse.text(), /Skill viewer/)
   assert.equal((await fetch(new URL("/content/skill/bad-id", dashboard.url))).status, 404)
+  const originalSkillResponse = await fetch(
+    new URL("/content/skill/jetpack-compose-performance/original", dashboard.url),
+  )
+  assert.equal(originalSkillResponse.status, 200)
+  const originalSkillHtml = await originalSkillResponse.text()
+  assert.match(originalSkillHtml, /Original skill/)
+  assert.match(originalSkillHtml, /النص الأصلي/)
 
   const replyResponse = await fetch(new URL(`/content/reply/${replyHash}`, dashboard.url))
   assert.equal(replyResponse.status, 200)
@@ -157,6 +189,13 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
   assert.ok(replyHtml.includes('data-variable="count" data-declaration="true"'))
   assert.equal((await fetch(new URL("/content/reply/not-a-hash", dashboard.url))).status, 404)
   assert.equal((await fetch(new URL("/missing", dashboard.url))).status, 404)
+  const originalReplyResponse = await fetch(
+    new URL(`/content/reply/${replyHash}/original`, dashboard.url),
+  )
+  assert.equal(originalReplyResponse.status, 200)
+  const originalReplyHtml = await originalReplyResponse.text()
+  assert.match(originalReplyHtml, /Original reply/)
+  assert.match(originalReplyHtml, /النص الأصلي/)
 
   const savedResponse = await fetch(new URL("/api/settings", dashboard.url), {
     method: "POST",
@@ -168,12 +207,14 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
     theme: "light",
     defaultTab: "skills",
     autoSelectLatest: false,
+    previewBeforeTranslate: true,
   })
   const updatedState = await (await fetch(new URL("/api/state", dashboard.url))).json()
   assert.deepEqual(updatedState.settings, {
     theme: "light",
     defaultTab: "skills",
     autoSelectLatest: false,
+    previewBeforeTranslate: true,
   })
 
   const persisted = await new TrDashboard({ skillsRoot, repliesRoot, settingsFile }).start()
@@ -183,6 +224,7 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
     theme: "light",
     defaultTab: "skills",
     autoSelectLatest: false,
+    previewBeforeTranslate: true,
   })
 
   const invalidResponse = await fetch(new URL("/api/settings", dashboard.url), {
@@ -194,6 +236,7 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
     theme: "dark",
     defaultTab: "all",
     autoSelectLatest: true,
+    previewBeforeTranslate: true,
   })
 })
 
@@ -231,4 +274,55 @@ test("streams loading and completion state over SSE to the open dashboard", asyn
   dashboard.fail()
   await events.waitFor((message) => message.active === null, from)
   assert.equal(dashboard.clientCount, 1)
+})
+
+test("waits for preview confirmation or cancellation before translation", async (t) => {
+  const { root, skillsRoot, repliesRoot, settingsFile } = await seedArchives()
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const dashboard = await new TrDashboard({ skillsRoot, repliesRoot, settingsFile }).start()
+  t.after(() => dashboard.close())
+
+  const pending = dashboard.requestPreview({
+    kind: "reply",
+    id: null,
+    title: "/tr",
+    subtitle: "2 سطر",
+    source: "Original text before translation",
+  })
+  const stateWithPreview = await (await fetch(new URL("/api/state", dashboard.url))).json()
+  assert.equal(stateWithPreview.preview.kind, "reply")
+  assert.equal(stateWithPreview.preview.source, "Original text before translation")
+  const confirmResponse = await fetch(new URL("/api/preview", dashboard.url), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: stateWithPreview.preview.id, action: "translate" }),
+  })
+  assert.equal(confirmResponse.status, 200)
+  assert.equal(await pending, true)
+  const afterConfirm = await (await fetch(new URL("/api/state", dashboard.url))).json()
+  assert.equal(afterConfirm.preview, null)
+
+  const pendingCancel = dashboard.requestPreview({
+    kind: "skill",
+    id: "jetpack-compose-performance",
+    title: "/tr @jetpack-compose-performance",
+    files: [{ path: "SKILL.md", text: "Skill source" }],
+  })
+  const stateWithFilePreview = await (await fetch(new URL("/api/state", dashboard.url))).json()
+  assert.equal(stateWithFilePreview.preview.files[0].path, "SKILL.md")
+  const cancelResponse = await fetch(new URL("/api/preview", dashboard.url), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: stateWithFilePreview.preview.id, action: "cancel" }),
+  })
+  assert.equal(cancelResponse.status, 200)
+  assert.equal(await pendingCancel, false)
+  assert.equal((await (await fetch(new URL("/api/state", dashboard.url))).json()).preview, null)
+
+  const staleResponse = await fetch(new URL("/api/preview", dashboard.url), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: "stale", action: "translate" }),
+  })
+  assert.equal(staleResponse.status, 409)
 })

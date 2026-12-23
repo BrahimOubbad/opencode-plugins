@@ -54,6 +54,7 @@ test("caches the last reply translation and reuses it without model calls", asyn
   assert.ok(first.html.includes('data-variable="answer" data-declaration="true"'))
   await access(join(first.archiveDir, "translation.md"))
   await access(join(first.archiveDir, "meta.json"))
+  assert.equal(await readFile(join(first.archiveDir, "source.md"), "utf8"), markdown)
 
   const history = JSON.parse(await readFile(first.historyFile, "utf8"))
   assert.equal(history.entries.length, 1)
@@ -118,6 +119,56 @@ test("keeps reply history, deduplicates it, and supports force re-translation", 
   const forcedHistory = JSON.parse(await readFile(forced.historyFile, "utf8"))
   assert.equal(forcedHistory.entries.length, 2)
   assert.equal(forcedHistory.entries[0].sourceHash, second.sourceHash)
+})
+
+test("previews a new reply before translating and skips preview on cache hits", async (t) => {
+  const archiveRoot = await createTempDir(t)
+  const translate = fakeTranslator()
+  const previews = []
+  const cancelled = await translateReplyWithCache({
+    markdown,
+    archiveRoot,
+    translate,
+    retryDelayMs: 0,
+    confirmPreview: async (preview) => {
+      previews.push(preview)
+      return false
+    },
+  })
+  assert.equal(cancelled.cancelled, true)
+  assert.equal(translate.calls.length, 0)
+  assert.equal(previews.length, 1)
+  assert.equal(previews[0].source, markdown)
+  assert.ok(previews[0].chars > 0)
+
+  const translated = await translateReplyWithCache({
+    markdown,
+    archiveRoot,
+    translate,
+    retryDelayMs: 0,
+    confirmPreview: async (preview) => {
+      previews.push(preview)
+      return true
+    },
+  })
+  assert.equal(translated.cancelled, undefined)
+  assert.equal(translated.cached, false)
+  assert.equal(translate.calls.length, 1)
+  assert.equal(previews.length, 2)
+
+  const cached = await translateReplyWithCache({
+    markdown,
+    archiveRoot,
+    translate,
+    retryDelayMs: 0,
+    confirmPreview: async (preview) => {
+      previews.push(preview)
+      return true
+    },
+  })
+  assert.equal(cached.cached, true)
+  assert.equal(translate.calls.length, 1)
+  assert.equal(previews.length, 2)
 })
 
 test("re-translates when the archived reply code block no longer matches the source", async (t) => {

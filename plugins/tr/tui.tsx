@@ -118,25 +118,55 @@ export default {
               if (command.mode === "skill") {
                 const { skillId } = command
                 dashboard = await getDashboard()
-                dashboard.begin({
-                  kind: "skill",
-                  id: skillId,
-                  title: `/tr @${skillId}`,
-                  message: "بدء ترجمة المهارة…",
-                })
+                const previewEnabled = dashboard.settings.previewBeforeTranslate !== false
                 if (dashboard.clientCount === 0) openInBrowser(dashboard.url)
+                let jobStarted = false
+                const startJob = () => {
+                  if (jobStarted) return
+                  jobStarted = true
+                  dashboard.begin({
+                    kind: "skill",
+                    id: skillId,
+                    title: `/tr @${skillId}`,
+                    message: "بدء ترجمة المهارة…",
+                  })
+                }
 
                 const result = await translateSkillDocumentation({
                   skillId,
                   client: context.client,
                   force: command.force,
+                  confirmPreview: previewEnabled
+                    ? async (preview) => {
+                        setStatus(`/tr @${skillId} preview`)
+                        const confirmed = await dashboard.requestPreview({
+                          kind: "skill",
+                          id: skillId,
+                          title: `/tr @${skillId}`,
+                          subtitle: `${preview.pendingCount} ملف للترجمة · ${preview.reusedCount} ملف محفوظ`,
+                          files: preview.files.map((file) => ({
+                            path: file.path,
+                            text: file.text,
+                            meta: `${file.lines} سطر · ${file.chars} حرف`,
+                          })),
+                        })
+                        setStatus(`/tr @${skillId}`)
+                        return confirmed
+                      }
+                    : undefined,
                   onProgress: (progress) => {
+                    if (!progress.reused) startJob()
                     setStatus(formatSkillProgress(progress))
-                    dashboard.update(skillDashboardProgress(progress))
+                    if (jobStarted) dashboard.update(skillDashboardProgress(progress))
                   },
                 })
+                if (result.cancelled) {
+                  context.ui.toast.show({ message: "تم إلغاء الترجمة", variant: "info", duration: 2000 })
+                  return
+                }
                 setStatus(`/tr @${skillId} rendering`)
-                dashboard.update({ message: "جاري إنشاء صفحة المهارة…", progress: 1 })
+                if (jobStarted) dashboard.update({ message: "جاري إنشاء صفحة المهارة…", progress: 1 })
+                else dashboard.begin({ kind: "skill", id: skillId, title: `/tr @${skillId}`, message: "جاري إنشاء صفحة المهارة…", progress: 1 })
                 const html = await buildSkillHtml({ skillId, files: result.pages })
                 await writeSkillHtmlFile(html, { skillId })
                 dashboard.finish({ kind: "skill", id: skillId })
@@ -168,28 +198,52 @@ export default {
               if (!markdown) throw new Error("No assistant reply with text found in this session")
 
               dashboard = await getDashboard()
-              dashboard.begin({
-                kind: "reply",
-                id: null,
-                title: "/tr",
-                message: "جاري ترجمة آخر رد…",
-              })
+              const previewEnabled = dashboard.settings.previewBeforeTranslate !== false
               if (dashboard.clientCount === 0) openInBrowser(dashboard.url)
+              let jobStarted = false
+              const startJob = () => {
+                if (jobStarted) return
+                jobStarted = true
+                dashboard.begin({
+                  kind: "reply",
+                  id: null,
+                  title: "/tr",
+                  message: "جاري ترجمة آخر رد…",
+                })
+              }
 
               const result = await translateReplyWithCache({
                 markdown,
                 client: context.client,
                 force: command.force,
+                confirmPreview: previewEnabled
+                  ? async (preview) => {
+                      setStatus("/tr preview")
+                      const confirmed = await dashboard.requestPreview({
+                        kind: "reply",
+                        id: null,
+                        title: "/tr",
+                        subtitle: `${preview.lines} سطر · ${preview.chars} حرف`,
+                        source: preview.source,
+                      })
+                      setStatus("/tr")
+                      return confirmed
+                    }
+                  : undefined,
                 onProgress: (progress) => {
                   if (progress.phase === "cached") {
                     setStatus("/tr cached")
-                    dashboard.update({ message: "تم العثور على ترجمة محفوظة", progress: 1 })
                   } else {
+                    startJob()
                     setStatus("/tr")
                     dashboard.update({ message: "جاري ترجمة آخر رد…", progress: null })
                   }
                 },
               })
+              if (result.cancelled) {
+                context.ui.toast.show({ message: "تم إلغاء الترجمة", variant: "info", duration: 2000 })
+                return
+              }
               dashboard.finish({ kind: "reply", id: result.sourceHash })
               if (result.cached && !command.force) {
                 context.ui.toast.show({

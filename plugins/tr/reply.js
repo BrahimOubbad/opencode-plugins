@@ -51,6 +51,15 @@ function previewOf(markdown) {
     .slice(0, 180)
 }
 
+async function ensureArchivedSource(path, source) {
+  try {
+    if ((await readFile(path, "utf8")) === source) return
+  } catch {
+    // Missing source archive will be written below.
+  }
+  await atomicWrite(path, source)
+}
+
 async function updateHistory(historyFile, entry) {
   const existing = await readJson(historyFile)
   const entries = Array.isArray(existing?.entries) ? existing.entries : []
@@ -70,6 +79,7 @@ export async function translateReplyWithCache(options = {}) {
     archiveRoot,
     retryDelayMs = 250,
     onProgress = () => {},
+    confirmPreview,
   } = options
   const source = normalizeMarkdown(markdown)
   if (!source) throw new Error("No assistant reply with text found in this session")
@@ -79,6 +89,7 @@ export async function translateReplyWithCache(options = {}) {
   const hash = sourceHash(source)
   const archiveDir = join(resolvedArchiveRoot, hash)
   const translationPath = join(archiveDir, "translation.md")
+  const sourcePath = join(archiveDir, "source.md")
   const metaPath = join(archiveDir, "meta.json")
   const historyFile = join(resolvedArchiveRoot, "history.json")
 
@@ -106,8 +117,21 @@ export async function translateReplyWithCache(options = {}) {
   let cached = false
   if (typeof translatedMarkdown === "string") {
     cached = true
+    await ensureArchivedSource(sourcePath, source)
     onProgress({ phase: "cached" })
   } else {
+    if (typeof confirmPreview === "function") {
+      const confirmed = await confirmPreview({
+        kind: "reply",
+        source,
+        preview: previewOf(source),
+        chars: source.length,
+        lines: source.split("\n").length,
+      })
+      if (!confirmed) {
+        return { cancelled: true, sourceHash: hash, archiveDir, historyFile }
+      }
+    }
     onProgress({ phase: "translating" })
     translatedMarkdown = await translateProtectedMarkdown(source, translateChunk, {
       label: "reply",
@@ -121,6 +145,7 @@ export async function translateReplyWithCache(options = {}) {
     }
     await atomicWrite(translationPath, translatedMarkdown)
     await atomicWrite(metaPath, `${JSON.stringify(meta, null, 2)}\n`)
+    await ensureArchivedSource(sourcePath, source)
   }
 
   const now = new Date().toISOString()

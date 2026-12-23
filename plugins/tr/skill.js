@@ -513,6 +513,7 @@ export async function translateSkillDocumentation(options = {}) {
   const resolvedArchiveRoot = resolve(archiveRoot ?? defaultArchiveRoot())
   const archiveDir = join(resolvedArchiveRoot, skillId)
   const translationsDir = join(archiveDir, "translations")
+  const sourcesDir = join(archiveDir, "sources")
   const manifestPath = join(archiveDir, "manifest.json")
   const existingManifest = await readManifest(manifestPath)
   const cacheValid = !force && manifestMatches(existingManifest, skillId)
@@ -527,26 +528,18 @@ export async function translateSkillDocumentation(options = {}) {
   }
 
   const currentPaths = new Set(sourceFiles.map((file) => file.path))
-  for (const oldPath of Object.keys(filesManifest)) {
-    if (currentPaths.has(oldPath)) continue
-    delete filesManifest[oldPath]
-    await rm(archiveFilePath(translationsDir, oldPath), { force: true })
-  }
-
-  const pages = []
-  let reusedCount = 0
-  let translatedCount = 0
+  const stalePaths = Object.keys(filesManifest).filter((path) => !currentPaths.has(path))
   const total = sourceFiles.length
+  const plannedFiles = []
+  let reusedCount = 0
 
   for (let index = 0; index < sourceFiles.length; index++) {
     const file = sourceFiles[index]
-    const fileIndex = index + 1
     const rawMarkdown = await readFile(file.absolutePath, "utf8")
     const sourceHash = contentHash(rawMarkdown)
     const translationSource = prepareMarkdownForTranslation(file.path, rawMarkdown)
     const targetPath = archiveFilePath(translationsDir, file.path)
     const cached = cacheValid && filesManifest[file.path]?.sourceHash === sourceHash
-
     let translatedMarkdown = null
     if (cached) {
       try {
@@ -556,11 +549,69 @@ export async function translateSkillDocumentation(options = {}) {
         translatedMarkdown = null
       }
     }
+    const reused = typeof translatedMarkdown === "string"
+    if (reused) reusedCount++
+    plannedFiles.push({
+      file,
+      fileIndex: index + 1,
+      rawMarkdown,
+      sourceHash,
+      translationSource,
+      targetPath,
+      translatedMarkdown: reused ? translatedMarkdown : null,
+      reused,
+    })
+  }
 
-    let reused = false
-    if (typeof translatedMarkdown === "string") {
-      reused = true
-      reusedCount++
+  const pendingFiles = plannedFiles.filter((plan) => !plan.reused)
+  if (pendingFiles.length > 0 && typeof options.confirmPreview === "function") {
+    const confirmed = await options.confirmPreview({
+      kind: "skill",
+      skillId,
+      files: pendingFiles.map((plan) => ({
+        path: plan.file.path,
+        text: plan.translationSource,
+        chars: plan.translationSource.length,
+        lines: plan.translationSource.split("\n").length,
+      })),
+      pendingCount: pendingFiles.length,
+      reusedCount: total - pendingFiles.length,
+      totalFiles: total,
+    })
+    if (!confirmed) {
+      return {
+        cancelled: true,
+        skillId,
+        skillDir: skill.skillDir,
+        archiveDir,
+        manifestPath,
+        totalFiles: total,
+        reusedCount: total - pendingFiles.length,
+        translatedCount: 0,
+      }
+    }
+  }
+
+  for (const oldPath of stalePaths) {
+    delete filesManifest[oldPath]
+    await rm(archiveFilePath(translationsDir, oldPath), { force: true })
+    await rm(archiveFilePath(sourcesDir, oldPath), { force: true })
+  }
+
+  const pages = []
+  let translatedCount = 0
+
+  for (const plan of plannedFiles) {
+    const { file, fileIndex, rawMarkdown, sourceHash, translationSource, targetPath, reused } = plan
+    let translatedMarkdown = plan.translatedMarkdown
+    const sourceTarget = archiveFilePath(sourcesDir, file.path)
+    try {
+      if ((await readFile(sourceTarget, "utf8")) !== rawMarkdown) await atomicWrite(sourceTarget, rawMarkdown)
+    } catch {
+      await atomicWrite(sourceTarget, rawMarkdown)
+    }
+
+    if (reused) {
       onProgress({
         skillId,
         path: file.path,

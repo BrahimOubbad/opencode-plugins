@@ -9,7 +9,9 @@ page with syntax-highlighted code.
 - `/tr` translates the last assistant reply to Arabic, caches the translation, and appends it to local reply history.
 - `/tr @skill-name` translates an installed skill folder (for example `/tr @jetpack-compose-performance`) into a multi-page Arabic HTML viewer.
 - A single browser translation center lists all translated skills and reply history in one page; selecting an item shows it in the main pane.
+- Each translation has a **الترجمة / الأصل** toggle in the toolbar to preview either the translated page or the original Markdown source.
 - Translation loading progress appears in the same open browser dashboard window. While the dashboard is connected, later translations update it without opening new windows.
+- Before a new translation is sent to the model, the dashboard shows a preview of the original reply text or the skill files that still need translation, with **ترجمة الآن** and **إلغاء** actions. Cached content skips the preview step.
 - The skill viewer has a collapsible folder sidebar, internal Markdown link navigation, and browser Back/Forward support.
 - Translated replies and skills are archived locally and reused on later runs without calling the translation model again.
 - `/tr --force` re-translates the last reply; `/tr @skill-name --force` re-translates every skill file and replaces the archived translation.
@@ -110,8 +112,14 @@ or:
   by date, and breadcrumbs over the content pane.
 - Sidebar with **all translated skills** and **reply translation history** using translated previews.
 - Main pane displays the selected skill viewer or translated reply page.
+- Toolbar **الترجمة / الأصل** switch previews either the translated page or the original archived
+  Markdown source. If an older archive has no saved source, the original button is disabled.
+- New reply translations archive `source.md`; skill archives keep original Markdown under
+  `sources/` (older skill archives fall back to the installed skill folder).
 - Loading progress for the active `/tr` job appears at the top of the main pane in the same open
   dashboard window.
+- New translations first open a preview panel showing the original reply text or the pending skill
+  files with file switching, **ترجمة الآن**, and **إلغاء** before any model call starts.
 - The dashboard connects to the plugin with server-sent events. If it is already open, no new browser
   window is opened; if it was closed, the next `/tr` opens it again.
 - The dashboard server lives only while the OpenCode plugin process is running; archived skills and
@@ -125,6 +133,8 @@ Open **الإعدادات** from the top bar to manage dashboard settings:
 - **Default tab**: All, Skills, or Reply history.
 - **Auto-select latest translation**: automatically open a newly completed translation in the content
   pane.
+- **Preview before translation**: show the original text/files and wait for confirmation before
+  sending them to the model (enabled by default).
 
 Settings are saved on the plugin side in `~/.local/share/opencode/tr-dashboard/settings.json`
 (override with `OPENCODE_TR_DASHBOARD_SETTINGS`) so they persist across random local dashboard ports

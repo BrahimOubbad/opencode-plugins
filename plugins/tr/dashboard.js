@@ -3,7 +3,13 @@ import { readFile, readdir, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import { buildHtml } from "./lib.js"
-import { atomicWrite, defaultArchiveRoot } from "./skill.js"
+import {
+  atomicWrite,
+  buildSkillHtml,
+  collectSkillFiles,
+  defaultArchiveRoot,
+  resolveSkillDirectory,
+} from "./skill.js"
 import { defaultReplyArchiveRoot } from "./reply.js"
 
 const SKILL_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
@@ -14,6 +20,7 @@ const DEFAULT_SETTINGS = Object.freeze({
   theme: "dark",
   defaultTab: "all",
   autoSelectLatest: true,
+  previewBeforeTranslate: true,
 })
 
 function normalizeSettings(value) {
@@ -24,6 +31,10 @@ function normalizeSettings(value) {
       typeof value?.autoSelectLatest === "boolean"
         ? value.autoSelectLatest
         : DEFAULT_SETTINGS.autoSelectLatest,
+    previewBeforeTranslate:
+      typeof value?.previewBeforeTranslate === "boolean"
+        ? value.previewBeforeTranslate
+        : DEFAULT_SETTINGS.previewBeforeTranslate,
   }
 }
 
@@ -240,7 +251,10 @@ button, input, select { font: inherit; }
 }
 .crumb { color: var(--muted); font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .crumb strong { color: var(--soft); }
-.toolbar-actions { margin-inline-start: auto; display: flex; gap: 8px; }
+.toolbar-actions { margin-inline-start: auto; display: flex; align-items: center; gap: 8px; }
+.toolbar .segment { padding: 2px; }
+.toolbar .segment button { padding: 4px 10px; font-size: 12px; }
+.toolbar .segment button:disabled { opacity: 0.4; cursor: default; }
 .btn {
   border: 1px solid var(--border);
   background: var(--panel);
@@ -252,6 +266,78 @@ button, input, select { font: inherit; }
 }
 .btn:hover { border-color: var(--accent-border); color: var(--text-strong); }
 .btn:disabled { opacity: 0.45; cursor: default; }
+.btn.primary { background: #1f6feb; border-color: #388bfd; color: #ffffff; }
+.btn.primary:hover { border-color: #58a6ff; color: #ffffff; }
+.preview-panel {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  padding: 20px 24px 22px;
+}
+.preview-panel[hidden] { display: none; }
+.preview-head { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
+.preview-head-copy { min-width: 0; flex: 1; }
+.preview-title { color: var(--text-strong); font-size: 18px; font-weight: 750; direction: ltr; text-align: start; }
+.preview-subtitle { color: var(--muted); font-size: 12px; margin-top: 2px; }
+.preview-badge {
+  flex: 0 0 auto;
+  border: 1px solid var(--accent-border);
+  background: var(--accent-bg);
+  color: var(--accent);
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 11.5px;
+  font-weight: 650;
+}
+.preview-files { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.preview-files[hidden] { display: none; }
+.preview-file {
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--muted);
+  border-radius: 7px;
+  padding: 4px 9px;
+  cursor: pointer;
+  font-size: 11.5px;
+  direction: ltr;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.preview-file:hover { border-color: var(--accent-border); color: var(--text); }
+.preview-file.active { background: var(--accent-bg); border-color: var(--accent-border); color: var(--text-strong); }
+.preview-text {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  margin: 0;
+  padding: 16px 18px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--soft);
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Noto Naskh Arabic", monospace;
+  font-size: 12.5px;
+  line-height: 1.65;
+  text-align: start;
+  unicode-bidi: plaintext;
+}
+.preview-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.preview-foot .preview-status { flex: 1; min-width: 0; color: var(--muted); font-size: 11.5px; }
+.preview-foot .btn { min-width: 100px; }
 .loading-strip {
   display: flex;
   align-items: center;
@@ -278,7 +364,7 @@ button, input, select { font: inherit; }
 .loading-track i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), var(--green)); transition: width 160ms ease; }
 .loading-track.indeterminate i { width: 38% !important; animation: slide 1.15s ease-in-out infinite; }
 @keyframes slide { 0% { transform: translateX(0); } 50% { transform: translateX(160%); } 100% { transform: translateX(0); } }
-.content { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
+.content { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
 .empty-state {
   flex: 1;
   display: flex;
@@ -384,6 +470,10 @@ button, input, select { font: inherit; }
       <div class="toolbar">
         <div class="crumb">الرئيسية / <strong id="crumb">اختر ترجمة</strong></div>
         <div class="toolbar-actions">
+          <div class="segment" id="mode-toggle" hidden>
+            <button type="button" data-view-mode="translated" class="active">الترجمة</button>
+            <button type="button" data-view-mode="original">الأصل</button>
+          </div>
           <button class="btn" id="open-full" type="button" disabled>فتح الصفحة كاملة</button>
         </div>
       </div>
@@ -398,6 +488,22 @@ button, input, select { font: inherit; }
       </div>
 
       <div class="content">
+        <section class="preview-panel" id="preview-panel" hidden aria-label="معاينة النص قبل الترجمة">
+          <div class="preview-head">
+            <div class="preview-head-copy">
+              <div class="preview-title" id="preview-title" dir="auto"></div>
+              <div class="preview-subtitle" id="preview-subtitle"></div>
+            </div>
+            <span class="preview-badge">معاينة قبل الترجمة</span>
+          </div>
+          <div class="preview-files" id="preview-files" hidden></div>
+          <pre class="preview-text" id="preview-text" dir="auto"></pre>
+          <div class="preview-foot">
+            <span class="preview-status" id="preview-status">راجع النص الأصلي قبل إرساله إلى الترجمة.</span>
+            <button class="btn" id="preview-cancel" type="button">إلغاء</button>
+            <button class="btn primary" id="preview-confirm" type="button">ترجمة الآن</button>
+          </div>
+        </section>
         <div class="empty-state" id="empty-state">
           <h1>مركز ترجمات /tr</h1>
           <p>اختر مهارة أو رداً مترجماً من القائمة لعرضه هنا. تظهر حالة الترجمة الجارية في هذه النافذة أيضاً.</p>
@@ -446,6 +552,16 @@ button, input, select { font: inherit; }
       </label>
     </div>
 
+    <div class="setting">
+      <label class="checkbox-row">
+        <input type="checkbox" id="preview-toggle">
+        <span>
+          <strong>معاينة النص قبل الترجمة</strong>
+          <span>اعرض النص الأصلي واطلب التأكيد قبل إرساله إلى النموذج.</span>
+        </span>
+      </label>
+    </div>
+
     <div class="modal-foot">
       <span id="settings-status">تُحفظ التغييرات تلقائياً</span>
       <button class="btn" id="settings-done" type="button">تم</button>
@@ -455,7 +571,7 @@ button, input, select { font: inherit; }
 
 <script>
 (() => {
-  const DEFAULT_SETTINGS = { theme: "dark", defaultTab: "all", autoSelectLatest: true };
+  const DEFAULT_SETTINGS = { theme: "dark", defaultTab: "all", autoSelectLatest: true, previewBeforeTranslate: true };
   const skillsGroup = document.getElementById("skills-group");
   const repliesGroup = document.getElementById("replies-group");
   const skillsList = document.getElementById("skills-list");
@@ -466,6 +582,7 @@ button, input, select { font: inherit; }
   const tabs = Array.from(document.querySelectorAll(".tab"));
   const crumb = document.getElementById("crumb");
   const openFull = document.getElementById("open-full");
+  const modeToggle = document.getElementById("mode-toggle");
   const loadingStrip = document.getElementById("loading-strip");
   const loadingTitle = document.getElementById("loading-title");
   const loadingMessage = document.getElementById("loading-message");
@@ -473,6 +590,14 @@ button, input, select { font: inherit; }
   const loadingFill = document.getElementById("loading-fill");
   const emptyState = document.getElementById("empty-state");
   const frame = document.getElementById("content-frame");
+  const previewPanel = document.getElementById("preview-panel");
+  const previewTitle = document.getElementById("preview-title");
+  const previewSubtitle = document.getElementById("preview-subtitle");
+  const previewFiles = document.getElementById("preview-files");
+  const previewText = document.getElementById("preview-text");
+  const previewStatus = document.getElementById("preview-status");
+  const previewCancel = document.getElementById("preview-cancel");
+  const previewConfirm = document.getElementById("preview-confirm");
   const settingsModal = document.getElementById("settings-modal");
   const settingsOpen = document.getElementById("settings-open");
   const settingsClose = document.getElementById("settings-close");
@@ -481,15 +606,20 @@ button, input, select { font: inherit; }
   const themeOptions = document.getElementById("theme-options");
   const tabOptions = document.getElementById("tab-options");
   const autoSelect = document.getElementById("auto-select");
+  const previewToggle = document.getElementById("preview-toggle");
 
-  const state = { skills: [], replies: [], active: null, completed: null, settings: { ...DEFAULT_SETTINGS } };
+  const state = { skills: [], replies: [], active: null, completed: null, preview: null, settings: { ...DEFAULT_SETTINGS } };
   let settings = { ...DEFAULT_SETTINGS };
   let currentTab = DEFAULT_SETTINGS.defaultTab;
   let searchQuery = "";
   let selected = null;
+  let viewMode = "translated";
   let lastCompletedKey = null;
   let initialized = false;
   let settingsLoaded = false;
+  let previewId = null;
+  let previewFileIndex = 0;
+  let previewBusy = false;
 
   const systemDark = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
 
@@ -533,6 +663,11 @@ button, input, select { font: inherit; }
     return state.replies.some((reply) => reply.sourceHash === id);
   };
 
+  const hasOriginal = (kind, id) => {
+    if (kind === "skill") return state.skills.some((skill) => skill.id === id && skill.hasOriginal);
+    return state.replies.some((reply) => reply.sourceHash === id && reply.hasOriginal);
+  };
+
   const applySettings = (next) => {
     settings = { ...DEFAULT_SETTINGS, ...(next || {}) };
     document.documentElement.dataset.theme = resolvedTheme(settings.theme);
@@ -547,6 +682,7 @@ button, input, select { font: inherit; }
       button.setAttribute("aria-pressed", active ? "true" : "false");
     }
     autoSelect.checked = settings.autoSelectLatest !== false;
+    previewToggle.checked = settings.previewBeforeTranslate !== false;
   };
 
   const renderTabs = () => {
@@ -627,11 +763,37 @@ button, input, select { font: inherit; }
     }
   };
 
+  const updateFrameSource = () => {
+    if (!selected) return;
+    const base = "/content/" + selected.kind + "/" + encodeURIComponent(selected.id);
+    frame.src = viewMode === "original" ? base + "/original" : base;
+  };
+
+  const updateModeToggle = () => {
+    if (!selected) {
+      modeToggle.hidden = true;
+      return;
+    }
+    const originalAvailable = hasOriginal(selected.kind, selected.id);
+    if (viewMode === "original" && !originalAvailable) {
+      viewMode = "translated";
+      updateFrameSource();
+    }
+    modeToggle.hidden = false;
+    for (const button of modeToggle.querySelectorAll("[data-view-mode]")) {
+      const isOriginal = button.dataset.viewMode === "original";
+      button.classList.toggle("active", button.dataset.viewMode === viewMode);
+      button.disabled = isOriginal && !originalAvailable;
+      button.title = isOriginal && !originalAvailable ? "النص الأصلي غير محفوظ لهذه الترجمة" : "";
+    }
+  };
+
   const select = (kind, id) => {
     if (!has(kind, id)) return;
+    const changed = !selected || selected.kind !== kind || selected.id !== id;
     selected = { kind, id };
-    const contentUrl = "/content/" + kind + "/" + encodeURIComponent(id);
-    frame.src = contentUrl;
+    if (changed) viewMode = "translated";
+    updateFrameSource();
     frame.hidden = false;
     emptyState.hidden = true;
     openFull.disabled = false;
@@ -642,14 +804,17 @@ button, input, select { font: inherit; }
     }
     window.history.replaceState(null, "", "#" + kind + "=" + encodeURIComponent(id));
     renderLists();
+    updateModeToggle();
   };
 
   const clearSelection = () => {
     selected = null;
+    viewMode = "translated";
     frame.hidden = true;
     frame.src = "about:blank";
     emptyState.hidden = false;
     openFull.disabled = true;
+    modeToggle.hidden = true;
     crumb.textContent = "اختر ترجمة";
     renderLists();
   };
@@ -674,6 +839,75 @@ button, input, select { font: inherit; }
       loadingTrack.classList.remove("indeterminate");
       loadingFill.style.width = (progress * 100).toFixed(1) + "%";
     }
+  };
+
+  const renderPreview = () => {
+    const preview = state.preview;
+    if (!preview) {
+      previewPanel.hidden = true;
+      previewId = null;
+      previewFileIndex = 0;
+      previewBusy = false;
+      return;
+    }
+    previewPanel.hidden = false;
+    if (preview.id !== previewId) {
+      previewId = preview.id;
+      previewFileIndex = 0;
+      previewBusy = false;
+      previewStatus.textContent = "راجع النص الأصلي قبل إرساله إلى الترجمة.";
+    }
+    previewTitle.textContent = preview.title || "/tr";
+    previewSubtitle.textContent = preview.subtitle || "";
+    const files = Array.isArray(preview.files) ? preview.files : [];
+    if (files.length > 0) {
+      previewFiles.hidden = false;
+      previewFiles.replaceChildren();
+      files.forEach((file, index) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "preview-file" + (index === previewFileIndex ? " active" : "");
+        button.textContent = file.path;
+        button.title = file.meta || file.path;
+        button.addEventListener("click", () => {
+          previewFileIndex = index;
+          renderPreview();
+        });
+        previewFiles.append(button);
+      });
+      const selectedFile = files[Math.min(previewFileIndex, files.length - 1)] || files[0];
+      previewText.textContent = selectedFile.text || "";
+      if (selectedFile.meta) previewSubtitle.textContent = (preview.subtitle ? preview.subtitle + " · " : "") + selectedFile.meta;
+    } else {
+      previewFiles.hidden = true;
+      previewFiles.replaceChildren();
+      previewText.textContent = preview.source || "";
+    }
+    previewText.scrollTop = 0;
+    previewConfirm.disabled = previewBusy;
+    previewCancel.disabled = previewBusy;
+  };
+
+  const respondPreview = (action) => {
+    if (!state.preview || previewBusy) return;
+    previewBusy = true;
+    previewConfirm.disabled = true;
+    previewCancel.disabled = true;
+    previewStatus.textContent = action === "translate" ? "جاري بدء الترجمة…" : "جاري الإلغاء…";
+    fetch("/api/preview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: state.preview.id, action }),
+    })
+      .then((response) => {
+        if (!response.ok) throw new Error("Failed to respond to preview");
+      })
+      .catch(() => {
+        previewBusy = false;
+        previewConfirm.disabled = false;
+        previewCancel.disabled = false;
+        previewStatus.textContent = "تعذر تنفيذ الطلب، حاول مرة أخرى.";
+      });
   };
 
   const mostRecent = () => {
@@ -704,6 +938,7 @@ button, input, select { font: inherit; }
     state.replies = Array.isArray(next.replies) ? next.replies : [];
     state.active = next.active || null;
     state.completed = next.completed || null;
+    state.preview = next.preview || null;
     state.settings = next.settings && typeof next.settings === "object" ? next.settings : { ...DEFAULT_SETTINGS };
 
     const settingsChanged = JSON.stringify(settings) !== JSON.stringify(state.settings);
@@ -719,6 +954,7 @@ button, input, select { font: inherit; }
     }
 
     renderLoading();
+    renderPreview();
 
     if (state.completed && state.completed.key !== lastCompletedKey) {
       lastCompletedKey = state.completed.key;
@@ -734,6 +970,7 @@ button, input, select { font: inherit; }
       return;
     }
     renderLists();
+    updateModeToggle();
   };
 
   const saveSettings = (patch) => {
@@ -791,6 +1028,11 @@ button, input, select { font: inherit; }
     }
   });
   autoSelect.addEventListener("change", () => saveSettings({ autoSelectLatest: autoSelect.checked }));
+  previewToggle.addEventListener("change", () =>
+    saveSettings({ previewBeforeTranslate: previewToggle.checked }),
+  );
+  previewConfirm.addEventListener("click", () => respondPreview("translate"));
+  previewCancel.addEventListener("click", () => respondPreview("cancel"));
 
   if (systemDark) {
     systemDark.addEventListener("change", () => {
@@ -810,6 +1052,13 @@ button, input, select { font: inherit; }
   });
   openFull.addEventListener("click", () => {
     if (selected) window.open(frame.src, "_blank", "noopener");
+  });
+  modeToggle.addEventListener("click", (event) => {
+    const button = event.target instanceof Element ? event.target.closest("[data-view-mode]") : null;
+    if (!button || button.disabled) return;
+    viewMode = button.dataset.viewMode === "original" ? "original" : "translated";
+    updateFrameSource();
+    updateModeToggle();
   });
   window.addEventListener("hashchange", () => {
     const fromHash = hashSelection();
@@ -875,9 +1124,14 @@ export class TrDashboard {
     this.settings = { ...DEFAULT_SETTINGS }
     this.active = null
     this.completed = null
+    this.preview = null
+    this.previewResolver = null
     this.server = null
     this.url = null
     this.replyHtmlCache = new Map()
+    this.originalSkillCache = new Map()
+    this.originalReplyCache = new Map()
+    this.skillSourceOptions = Array.isArray(options.skillSourceRoots) ? { roots: options.skillSourceRoots } : {}
     this.broadcastChain = Promise.resolve()
     this.heartbeat = null
   }
@@ -954,6 +1208,35 @@ export class TrDashboard {
     this.broadcast()
   }
 
+  requestPreview(job) {
+    if (this.previewResolver) {
+      const previous = this.previewResolver
+      this.previewResolver = null
+      this.preview = null
+      previous(false)
+    }
+    return new Promise((resolvePreview) => {
+      this.preview = {
+        ...job,
+        id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+        createdAt: new Date().toISOString(),
+      }
+      this.previewResolver = resolvePreview
+      this.broadcast()
+    })
+  }
+
+  respondPreview(id, action) {
+    if (!this.preview || !this.previewResolver || this.preview.id !== id) return false
+    if (action !== "translate" && action !== "cancel") return false
+    const resolvePreview = this.previewResolver
+    this.previewResolver = null
+    this.preview = null
+    this.broadcast()
+    resolvePreview(action === "translate")
+    return true
+  }
+
   update(patch) {
     if (!this.active) return
     this.active = { ...this.active, ...patch }
@@ -973,6 +1256,12 @@ export class TrDashboard {
 
   fail() {
     this.active = null
+    if (this.previewResolver) {
+      const resolvePreview = this.previewResolver
+      this.previewResolver = null
+      this.preview = null
+      resolvePreview(false)
+    }
     this.broadcast()
   }
 
@@ -992,6 +1281,67 @@ export class TrDashboard {
         this.clients.delete(client)
       }
     }
+  }
+
+  async hasOriginalSkill(skillId) {
+    try {
+      const archived = await stat(join(this.skillsRoot, skillId, "sources", "SKILL.md"))
+      if (archived.isFile()) return true
+    } catch {
+      // Fall back to the installed skill source.
+    }
+    try {
+      await resolveSkillDirectory(skillId, this.skillSourceOptions)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  async loadOriginalSkillFiles(skillId) {
+    try {
+      const archivedFiles = await collectSkillFiles(join(this.skillsRoot, skillId, "sources"))
+      if (archivedFiles.length > 0) {
+        return await Promise.all(
+          archivedFiles.map(async (file) => ({
+            path: file.path,
+            markdown: await readFile(file.absolutePath, "utf8"),
+          })),
+        )
+      }
+    } catch {
+      // Fall back to the installed skill source.
+    }
+    const resolved = await resolveSkillDirectory(skillId, this.skillSourceOptions)
+    const sourceFiles = await collectSkillFiles(resolved.skillDir)
+    return Promise.all(
+      sourceFiles.map(async (file) => ({
+        path: file.path,
+        markdown: await readFile(file.absolutePath, "utf8"),
+      })),
+    )
+  }
+
+  async originalSkillHtml(skillId) {
+    if (this.originalSkillCache.has(skillId)) return this.originalSkillCache.get(skillId)
+    const files = await this.loadOriginalSkillFiles(skillId)
+    const html = (await buildSkillHtml({ skillId, files })).replace(
+      `<title>@${skillId} — الترجمة العربية</title>`,
+      `<title>@${skillId} — النص الأصلي</title>`,
+    )
+    this.originalSkillCache.set(skillId, html)
+    return html
+  }
+
+  async originalReplyHtml(hash) {
+    if (this.originalReplyCache.has(hash)) return this.originalReplyCache.get(hash)
+    const source = await readFile(join(this.repliesRoot, hash, "source.md"), "utf8")
+    const html = (await buildHtml(source)).replace(
+      "<title>الترجمة العربية</title>",
+      "<title>النص الأصلي</title>",
+    )
+    this.originalReplyCache.set(hash, html)
+    return html
   }
 
   async listSkills() {
@@ -1017,6 +1367,7 @@ export class TrDashboard {
         id: entry.name,
         fileCount: manifest?.files && typeof manifest.files === "object" ? Object.keys(manifest.files).length : 0,
         updatedAt: typeof manifest?.updatedAt === "string" ? manifest.updatedAt : null,
+        hasOriginal: await this.hasOriginalSkill(entry.name),
       })
     }
     skills.sort((left, right) => {
@@ -1054,11 +1405,19 @@ export class TrDashboard {
           // Keep the stored preview if the archived translation cannot be read.
         }
       }
+      let hasOriginal = false
+      try {
+        const sourceInfo = await stat(join(this.repliesRoot, entry.sourceHash, "source.md"))
+        hasOriginal = sourceInfo.isFile()
+      } catch {
+        hasOriginal = false
+      }
       replies.push({
         sourceHash: entry.sourceHash,
         preview,
         translatedAt: typeof entry.translatedAt === "string" ? entry.translatedAt : null,
         lastOpenedAt: typeof entry.lastOpenedAt === "string" ? entry.lastOpenedAt : null,
+        hasOriginal,
       })
     }
     return replies
@@ -1066,11 +1425,31 @@ export class TrDashboard {
 
   async getState() {
     const [skills, replies] = await Promise.all([this.listSkills(), this.listReplies()])
-    return { skills, replies, active: this.active, completed: this.completed, settings: this.settings }
+    return {
+      skills,
+      replies,
+      active: this.active,
+      completed: this.completed,
+      preview: this.preview,
+      settings: this.settings,
+    }
   }
 
   async handle(request, response) {
     const url = new URL(request.url || "/", "http://127.0.0.1")
+    if (request.method === "POST" && url.pathname === "/api/preview") {
+      try {
+        const body = await readJsonBody(request)
+        if (!this.respondPreview(body.id, body.action)) {
+          sendJson(response, 409, { error: "Preview is no longer active" })
+        } else {
+          sendJson(response, 200, { ok: true })
+        }
+      } catch (error) {
+        sendJson(response, 400, { error: error instanceof Error ? error.message : "Invalid preview response" })
+      }
+      return
+    }
     if (request.method === "POST" && url.pathname === "/api/settings") {
       try {
         const body = await readJsonBody(request)
@@ -1109,37 +1488,48 @@ export class TrDashboard {
       return
     }
     if (url.pathname.startsWith("/content/skill/")) {
-      const skillId = decodeURIComponent(url.pathname.slice("/content/skill/".length))
+      const rest = url.pathname.slice("/content/skill/".length)
+      const original = rest.endsWith("/original")
+      const skillId = decodeURIComponent(original ? rest.slice(0, -"/original".length) : rest)
       if (!SKILL_ID_PATTERN.test(skillId)) {
         sendNotFound(response)
         return
       }
       try {
-        const html = await readFile(join(this.skillsRoot, skillId, "html", "latest.html"), "utf8")
-        sendHtml(response, 200, html)
+        if (original) {
+          sendHtml(response, 200, await this.originalSkillHtml(skillId))
+        } else {
+          const html = await readFile(join(this.skillsRoot, skillId, "html", "latest.html"), "utf8")
+          sendHtml(response, 200, html)
+        }
       } catch {
         sendNotFound(response)
       }
       return
     }
     if (url.pathname.startsWith("/content/reply/")) {
-      const hash = decodeURIComponent(url.pathname.slice("/content/reply/".length))
+      const rest = url.pathname.slice("/content/reply/".length)
+      const original = rest.endsWith("/original")
+      const hash = decodeURIComponent(original ? rest.slice(0, -"/original".length) : rest)
       if (!SOURCE_HASH_PATTERN.test(hash)) {
         sendNotFound(response)
         return
       }
-      let html = this.replyHtmlCache.get(hash)
-      if (!html) {
-        try {
-          const markdown = await readFile(join(this.repliesRoot, hash, "translation.md"), "utf8")
-          html = await buildHtml(markdown)
-          this.replyHtmlCache.set(hash, html)
-        } catch {
-          sendNotFound(response)
-          return
+      try {
+        if (original) {
+          sendHtml(response, 200, await this.originalReplyHtml(hash))
+        } else {
+          let html = this.replyHtmlCache.get(hash)
+          if (!html) {
+            const markdown = await readFile(join(this.repliesRoot, hash, "translation.md"), "utf8")
+            html = await buildHtml(markdown)
+            this.replyHtmlCache.set(hash, html)
+          }
+          sendHtml(response, 200, html)
         }
+      } catch {
+        sendNotFound(response)
       }
-      sendHtml(response, 200, html)
       return
     }
     sendNotFound(response)

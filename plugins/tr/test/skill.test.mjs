@@ -159,6 +159,10 @@ test("reuses archived translations unless files change or force is used", async 
   )
   assert.match(first.pages.find((page) => page.path === "references/guide.md").markdown, /`Modifier\.Node`/)
   assert.match(first.pages.find((page) => page.path === "SKILL.md").markdown, /First line second line/)
+  assert.match(
+    await readFile(join(archiveRoot, "my-skill", "sources", "SKILL.md"), "utf8"),
+    /keep this comment/,
+  )
   assert.ok(progress.some((event) => event.status === "chunk" && event.fileIndex === 1))
 
   const manifestPath = join(archiveRoot, "my-skill", "manifest.json")
@@ -303,6 +307,58 @@ test("invalidates a cached file when its archived code block differs from the so
   assert.equal(result.translatedCount, 1)
   assert.ok(translate.calls.length > callsBefore)
   assert.match(result.pages[0].markdown, /val value = 1/)
+})
+
+test("previews pending skill files before translating and skips preview for cached files", async (t) => {
+  const skillRoot = await createTempDir(t)
+  const archiveRoot = await createTempDir(t)
+  await writeFiles(skillRoot, {
+    "preview-skill/SKILL.md": "# Skill\n\nIntro text.\n",
+    "preview-skill/references/guide.md": "# Guide\n\nGuide text.\n",
+  })
+  const translate = fakeTranslator()
+  const previews = []
+  const baseOptions = {
+    skillId: "preview-skill",
+    roots: [skillRoot],
+    archiveRoot,
+    translate,
+    retryDelayMs: 0,
+    confirmPreview: async (preview) => {
+      previews.push(preview)
+      return preview.confirm !== false
+    },
+  }
+
+  const cancelled = await translateSkillDocumentation({
+    ...baseOptions,
+    confirmPreview: async (preview) => {
+      previews.push(preview)
+      return false
+    },
+  })
+  assert.equal(cancelled.cancelled, true)
+  assert.equal(translate.calls.length, 0)
+  assert.equal(previews.length, 1)
+  assert.equal(previews[0].kind, "skill")
+  assert.equal(previews[0].files.length, 2)
+  assert.deepEqual(
+    previews[0].files.map((file) => file.path),
+    ["SKILL.md", "references/guide.md"],
+  )
+  await assert.rejects(access(join(archiveRoot, "preview-skill", "manifest.json")))
+
+  const translated = await translateSkillDocumentation(baseOptions)
+  assert.equal(translated.cancelled, undefined)
+  assert.equal(translated.translatedCount, 2)
+  assert.ok(translate.calls.length > 0)
+  assert.equal(previews.length, 2)
+
+  const callsAfterFirst = translate.calls.length
+  const cached = await translateSkillDocumentation(baseOptions)
+  assert.equal(cached.fromArchive, true)
+  assert.equal(translate.calls.length, callsAfterFirst)
+  assert.equal(previews.length, 2)
 })
 
 test("builds a multipage skill viewer with folder navigation and rewritten links", async (t) => {
