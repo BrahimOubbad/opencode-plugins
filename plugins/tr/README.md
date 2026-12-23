@@ -111,7 +111,7 @@ or:
 - IDE-style workspace with a top bar, **All / Skills / Reply history** tabs, search, grouped history
   by date, and breadcrumbs over the content pane.
 - Sidebar with **all translated skills** and **reply translation history** using translated previews.
-- Main pane displays the selected skill viewer or translated reply page. Both include a **نسخ Markdown** button that copies the current page's Markdown.
+- Main pane displays the selected skill viewer or translated reply page. Both include a **نسخ Markdown** copy-icon button that copies the current page's Markdown.
 - Toolbar **الترجمة / الأصل** switch previews either the translated page or the original archived
   Markdown source. If an older archive has no saved source, the original button is disabled.
 - New reply translations archive `source.md`; skill archives keep original Markdown under
@@ -119,7 +119,7 @@ or:
 - Loading progress for the active `/tr` job appears at the top of the main pane in the same open
   dashboard window.
 - New translations first open a preview panel showing the original reply or pending skill files
-  rendered as Markdown with file switching, **نسخ Markdown**, **ترجمة الآن**, and **إلغاء** before any
+  rendered as Markdown with file switching, **نسخ Markdown** copy-icon button, **ترجمة الآن**, and **إلغاء** before any
   model call starts.
 - The dashboard connects to the plugin with server-sent events. If it is already open, no new browser
   window is opened; if it was closed, the next `/tr` opens it again.

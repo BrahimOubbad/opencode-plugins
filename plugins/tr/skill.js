@@ -3,7 +3,9 @@ import { mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from 
 import { homedir } from "node:os"
 import { dirname, isAbsolute, join, posix, relative, resolve } from "node:path"
 import {
+  CHECK_ICON_SVG,
   cleanTranslatedMarkdown,
+  COPY_ICON_SVG,
   escapeHtml,
   PAGE_STYLE,
   renderMarkdownDocument,
@@ -804,17 +806,20 @@ const SKILL_PAGE_STYLE = `
 }
 .copy-page-btn {
   margin-inline-start: auto;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  display: grid;
+  place-items: center;
   background: transparent;
   border: 1px solid var(--border);
   color: var(--soft);
   border-radius: 7px;
-  padding: 4px 10px;
   cursor: pointer;
   font: inherit;
-  font-size: 12px;
-  white-space: nowrap;
   flex: 0 0 auto;
 }
+.copy-page-btn svg { display: block; }
 .copy-page-btn:hover { border-color: var(--accent); color: #f0f6fc; }
 .copy-page-btn:disabled { opacity: 0.5; cursor: default; }
 .sidebar-toggle {
@@ -987,6 +992,8 @@ function buildNavigationScript(skillId, defaultPage, pageMarkdowns) {
   }
 
   const copyButton = document.getElementById("copy-page-md");
+  const copyIcon = ${jsonForScript(COPY_ICON_SVG)};
+  const checkIcon = ${jsonForScript(CHECK_ICON_SVG)};
   const copyText = async (text) => {
     if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
       try {
@@ -1010,8 +1017,14 @@ function buildNavigationScript(skillId, defaultPage, pageMarkdowns) {
     copyButton.addEventListener("click", async () => {
       const markdown = pageMarkdowns[applicationPage] || "";
       const copied = await copyText(markdown);
-      copyButton.textContent = copied ? "تم النسخ" : "تعذر النسخ";
-      setTimeout(() => { copyButton.textContent = "نسخ Markdown"; }, 1600);
+      copyButton.innerHTML = copied ? checkIcon : copyIcon;
+      copyButton.title = copied ? "تم النسخ" : "تعذر النسخ";
+      copyButton.setAttribute("aria-label", copyButton.title);
+      setTimeout(() => {
+        copyButton.innerHTML = copyIcon;
+        copyButton.title = "نسخ Markdown";
+        copyButton.setAttribute("aria-label", "نسخ Markdown");
+      }, 1600);
     });
   }
 
@@ -1083,7 +1096,7 @@ export async function buildSkillHtml({ skillId, files }) {
 <button class="sidebar-toggle" type="button" aria-label="تبديل قائمة الملفات" aria-controls="skill-sidebar">☰</button>
 <div class="skill-title" dir="ltr">@${safeSkillId}</div>
 <div class="current-path" id="current-path" dir="ltr">${escapeHtml(defaultPage)}</div>
-<button class="copy-page-btn" id="copy-page-md" type="button">نسخ Markdown</button>
+<button class="copy-page-btn" id="copy-page-md" type="button" title="نسخ Markdown" aria-label="نسخ Markdown">${COPY_ICON_SVG}</button>
 </header>
 <div class="skill-pages">
 ${pagesHtml}

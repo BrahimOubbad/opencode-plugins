@@ -2,7 +2,13 @@ import { createServer } from "node:http"
 import { readFile, readdir, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
-import { buildHtml, detectMarkdownDirection } from "./lib.js"
+import {
+  buildHtml,
+  CHECK_ICON_SVG,
+  COPY_ICON_SVG,
+  detectMarkdownDirection,
+  jsonForScript,
+} from "./lib.js"
 import {
   atomicWrite,
   buildSkillHtml,
@@ -328,6 +334,15 @@ button, input, select { font: inherit; }
 }
 .preview-foot .preview-status { flex: 1; min-width: 0; color: var(--muted); font-size: 11.5px; }
 .preview-foot .btn { min-width: 100px; }
+.preview-foot .btn.copy-icon-btn {
+  min-width: 34px;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+}
+.copy-icon-btn svg { display: block; }
 .loading-strip {
   display: flex;
   align-items: center;
@@ -490,7 +505,7 @@ button, input, select { font: inherit; }
           <iframe class="preview-frame" id="preview-frame" title="معاينة النص قبل الترجمة"></iframe>
           <div class="preview-foot">
             <span class="preview-status" id="preview-status">راجع النص الأصلي قبل إرساله إلى الترجمة.</span>
-            <button class="btn" id="preview-copy" type="button">نسخ Markdown</button>
+            <button class="btn copy-icon-btn" id="preview-copy" type="button" title="نسخ Markdown" aria-label="نسخ Markdown">${COPY_ICON_SVG}</button>
             <button class="btn" id="preview-cancel" type="button">إلغاء</button>
             <button class="btn primary" id="preview-confirm" type="button">ترجمة الآن</button>
           </div>
@@ -588,6 +603,8 @@ button, input, select { font: inherit; }
   const previewFrame = document.getElementById("preview-frame");
   const previewStatus = document.getElementById("preview-status");
   const previewCopy = document.getElementById("preview-copy");
+  const previewCopyIcon = ${jsonForScript(COPY_ICON_SVG)};
+  const previewCheckIcon = ${jsonForScript(CHECK_ICON_SVG)};
   const previewCancel = document.getElementById("preview-cancel");
   const previewConfirm = document.getElementById("preview-confirm");
   const settingsModal = document.getElementById("settings-modal");
@@ -928,13 +945,17 @@ button, input, select { font: inherit; }
       const text = await response.text();
       const copied = await copyMarkdownText(text);
       previewStatus.textContent = copied ? "تم نسخ Markdown" : "تعذر نسخ Markdown";
-      if (copied) {
-        setTimeout(() => {
-          if (state.preview && state.preview.id === preview.id) {
-            previewStatus.textContent = "راجع النص الأصلي قبل إرساله إلى الترجمة.";
-          }
-        }, 2000);
-      }
+      previewCopy.innerHTML = copied ? previewCheckIcon : previewCopyIcon;
+      previewCopy.title = copied ? "تم النسخ" : "تعذر النسخ";
+      previewCopy.setAttribute("aria-label", previewCopy.title);
+      setTimeout(() => {
+        previewCopy.innerHTML = previewCopyIcon;
+        previewCopy.title = "نسخ Markdown";
+        previewCopy.setAttribute("aria-label", "نسخ Markdown");
+        if (state.preview && state.preview.id === preview.id) {
+          previewStatus.textContent = "راجع النص الأصلي قبل إرساله إلى الترجمة.";
+        }
+      }, 2000);
     } catch {
       previewStatus.textContent = "تعذر نسخ Markdown";
     }

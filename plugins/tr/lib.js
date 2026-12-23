@@ -150,6 +150,11 @@ Rules:
 __SOURCE__
 </source_markdown>`
 
+export const COPY_ICON_SVG =
+  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>'
+export const CHECK_ICON_SVG =
+  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>'
+
 export function jsonForScript(value) {
   return JSON.stringify(value)
     .replaceAll("<", "\\u003c")
@@ -914,17 +919,20 @@ img { max-width: 100%; height: auto; border-radius: 8px; }
   top: 14px;
   left: 14px;
   z-index: 30;
-  direction: rtl;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  display: grid;
+  place-items: center;
   background: var(--panel);
   color: var(--soft);
   border: 1px solid var(--border);
   border-radius: 8px;
-  padding: 6px 12px;
   font: inherit;
-  font-size: 12.5px;
   cursor: pointer;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
 }
+.copy-md-btn svg { display: block; }
 .copy-md-btn:hover { border-color: var(--accent); color: #f0f6fc; }
 `
 
@@ -971,6 +979,8 @@ function copyMarkdownScript(buttonId, markdown) {
   const button = document.getElementById(${jsonForScript(buttonId)});
   if (!button) return;
   const markdown = ${jsonForScript(markdown)};
+  const copyIcon = ${jsonForScript(COPY_ICON_SVG)};
+  const checkIcon = ${jsonForScript(CHECK_ICON_SVG)};
   const copyText = async (text) => {
     if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
       try {
@@ -991,11 +1001,15 @@ function copyMarkdownScript(buttonId, markdown) {
     return copied;
   };
   button.addEventListener("click", async () => {
-    const label = button.dataset.label || button.textContent;
-    button.dataset.label = label;
     const copied = await copyText(markdown);
-    button.textContent = copied ? "تم النسخ" : "تعذر النسخ";
-    setTimeout(() => { button.textContent = label; }, 1600);
+    button.innerHTML = copied ? checkIcon : copyIcon;
+    button.title = copied ? "تم النسخ" : "تعذر النسخ";
+    button.setAttribute("aria-label", button.title);
+    setTimeout(() => {
+      button.innerHTML = copyIcon;
+      button.title = "نسخ Markdown";
+      button.setAttribute("aria-label", "نسخ Markdown");
+    }, 1600);
   });
 })()
 </script>`
@@ -1016,7 +1030,7 @@ export async function buildHtml(markdown, options = {}) {
 <style>${PAGE_STYLE}</style>
 </head>
 <body>
-<button class="copy-md-btn" id="copy-md-btn" type="button">نسخ Markdown</button>
+<button class="copy-md-btn" id="copy-md-btn" type="button" title="نسخ Markdown" aria-label="نسخ Markdown">${COPY_ICON_SVG}</button>
 <main>
 <article class="markdown" dir="${dir}">
 ${content}
