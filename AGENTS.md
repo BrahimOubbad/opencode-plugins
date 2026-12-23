@@ -1,0 +1,74 @@
+# AGENTS.md
+
+OpenCode plugins monorepo. Root has test scripts only; each plugin under `plugins/<id>/` is
+self-contained with its own `package.json`, lockfile, tests, and runtime dependencies.
+
+## Commands
+
+- Run all plugin test suites: `npm test`
+- Run the `/tr` tests only: `npm test --prefix plugins/tr`
+- Run one test file from a plugin folder: `cd plugins/tr && node --test test/dashboard.test.mjs`
+- Node.js 20+ is required (`plugins/tr` depends on `shiki@4.8.2`).
+
+## Plugin install / sync
+
+- Install a plugin by copying its folder, e.g. `cp -r plugins/tr ~/.config/opencode/plugins/tm`.
+- The local installed copy of `/tr` is `~/.config/opencode/plugins/tm` and is separate from this
+  repo. Editing repo files does not update the installed plugin until the changed files are copied
+  there, then `/reload` is run in OpenCode.
+- Dashboard HTML/JS is served from the plugin process. An already-open browser tab only receives
+  state updates over SSE; after changing dashboard HTML/JS, reload the plugin and open a fresh
+  dashboard tab.
+- Root and plugin `node_modules/` are ignored; do not add shared runtime dependencies at root.
+
+## `/tr` architecture (`plugins/tr/`)
+
+- `tui.tsx`: OpenCode TUI command `/tr` (aliases `/tm`, `/ar`, `arguments: true`). Routes to reply
+  translation or skill translation and shows a usage error for invalid arguments; starts the local
+  dashboard lazily and opens the browser only when `dashboard.clientCount === 0`.
+- `lib.js`: Markdown renderer, Shiki highlighting (`github-dark-default`), rainbow brackets and
+  variables, variable click highlighting, `buildHtml` single-page output, copy-icon SVG constants,
+  `jsonForScript`.
+- `skill.js`: skill discovery/collection, Markdown chunking, protected-code masking/restoration,
+  skill archive manifest/version, `buildSkillHtml` multi-page viewer, `writeSkillHtmlFile`.
+- `reply.js`: reply translation cache/history, `source.md` archival, preview callback support.
+- `dashboard.js`: embedded dashboard HTML/CSS/JS and local HTTP server on `127.0.0.1` ephemeral port.
+  Routes include `/`, `/events` (SSE state), `/api/state`, `/api/settings`, `/api/preview` (confirm/
+  cancel), `/api/preview/page`, `/api/preview/markdown`, `/content/skill/<id>[/original]`, and
+  `/content/reply/<hash>[/original]`.
+- `TRANSLATION_MODEL` in `lib.js` is `providerID: "opencode-go"`, `id: "deepseek-v4.1-flash"`;
+  update README requirements if changed.
+
+## Important invariants
+
+- **Never send code to the translation model.** Fenced code blocks, inline code, and code comments
+  are masked with `<!--TR_CODE_BLOCK_n-->` / `<!--TR_INLINE_CODE_n-->` placeholders before chunking
+  and restored exactly afterward. Placeholder count/order is validated; cache reuse also checks
+  `protectedBlocksPreserved`. Reuse these helpers for any new translation path; never translate raw
+  code blocks.
+- **Preview before model calls.** New reply/skill translations call `confirmPreview` when settings
+  `previewBeforeTranslate` is true. Cache hits skip preview. Preview pages are rendered Markdown,
+  never raw `<pre>` text, and expose `نسخ Markdown` copy support.
+- **Direction:** translated pages are RTL Arabic; original and pre-translation previews detect source
+  direction (`detectMarkdownDirection`) and render English as LTR. Code blocks stay LTR.
+- **Archives:** skill archives live in `~/.local/share/opencode/tr-skills/`, reply archives in
+  `~/.local/share/opencode/tr-replies/`, dashboard settings in
+  `~/.local/share/opencode/tr-dashboard/settings.json`. Env overrides:
+  `OPENCODE_TR_ARCHIVE_ROOT`, `OPENCODE_TR_REPLY_ARCHIVE_ROOT`, `OPENCODE_TR_DASHBOARD_SETTINGS`.
+  Settings persist server-side because dashboard ports are random; do not move them to
+  `localStorage`. Changing archive manifest semantics requires bumping `ARCHIVE_VERSION`/
+  `REPLY_ARCHIVE_VERSION`.
+- **Offline output:** generated pages must not load CDN/network assets. Skill archives store original
+  Markdown under `sources/`; replies store `source.md` so the **الترجمة / الأصل** toggle works offline.
+  Older archives without saved sources fall back to the installed skill or disable original for
+  replies.
+- **Settings:** dashboard server settings are in `state.settings`; UI changes are persisted via
+  `POST /api/settings` and TUI reads `dashboard.settings` for preview behavior.
+- When adding another plugin, keep it self-contained under `plugins/<id>/` with its own `test` script
+  and README; root `npm test` discovers all `plugins/*/package.json` automatically.
+
+## Git
+
+- Remote is `git@github.com:BrahimOubbad/opencode-plugins.git`; install/README URLs must use
+  `opencode-plugins` (not the old `opencode-tr-plugin` name).
+- After verified changes, commit with a focused conventional message and push to `origin/main`.
