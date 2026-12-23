@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { buildHtml, renderCodeBlock } from "../lib.js"
+import { buildHtml, renderCodeBlock, renderMarkdown } from "../lib.js"
 
 test("highlights Kotlin code and marks variable declarations", async () => {
   const { language, html } = await renderCodeBlock(
@@ -35,4 +35,12 @@ test("detects JavaScript declarations and keeps plain text uncolored", async () 
   assert.ok(!plain.html.includes("<script>alert(1)</script>"))
   assert.ok(plain.html.includes("&#x3C;script") || plain.html.includes("&lt;script"))
   assert.ok(!plain.html.includes("data-variable="))
+})
+
+test("renders fenced code blocks nested in list items without losing indentation", () => {
+  const html = renderMarkdown(
+    "- **Example**:\n\n  ```kotlin\n  fun main() {\n      println(1)\n  }\n  ```\n\n  <br />\n",
+  )
+  assert.match(html, /<li>.*<pre><code class="language-kotlin">fun main\(\) \{\n    println\(1\)\n\}<\/code><\/pre>/)
+  assert.match(html, /<br \/>|<br>/)
 })

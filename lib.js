@@ -141,6 +141,7 @@ Rules:
 - Preserve the author's exact meaning. Do not add, remove, summarize, explain, or answer anything.
 - Translate all prose, headings, list items, table cells, blockquotes, link labels, and image alt text.
 - Do not translate or alter code blocks, inline code, URLs, file paths, command names, symbols, or technical identifiers.
+- Preserve protected placeholder tokens such as <!--TR_CODE_BLOCK_0--> and <!--TR_INLINE_CODE_0--> exactly in place; never translate, wrap, or remove them.
 - Preserve every Markdown marker, structure, list numbering, table layout, line breaks, and code fence exactly.
 - Keep the existing formatting and order.
 - Output only the translated Markdown, with no surrounding code fence and no commentary.
@@ -149,7 +150,7 @@ Rules:
 __SOURCE__
 </source_markdown>`
 
-function escapeHtml(value) {
+export function escapeHtml(value) {
   return String(value)
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
@@ -356,7 +357,7 @@ export async function renderCodeBlock(source, rawLanguage) {
   return { language: "text", html: escapeHtml(source) }
 }
 
-async function highlightCodeBlocks(html) {
+export async function highlightCodeBlocks(html) {
   const matches = [...html.matchAll(/<pre><code(?: class="language-([^"]*)")?>([\s\S]*?)<\/code><\/pre>/g)]
   let result = html
   for (const match of matches) {
@@ -369,6 +370,10 @@ async function highlightCodeBlocks(html) {
   return result
 }
 
+export async function renderMarkdownDocument(markdown, options = {}) {
+  return highlightCodeBlocks(renderMarkdown(markdown, options))
+}
+
 function safeUrl(raw) {
   const url = String(raw ?? "").trim().replace(/^<|>$/g, "")
   if (!url) return null
@@ -376,7 +381,22 @@ function safeUrl(raw) {
   return url
 }
 
-export function renderInline(input) {
+function renderAnchor(rawUrl, labelHtml, title, options) {
+  const safe = safeUrl(rawUrl)
+  if (!safe) return labelHtml
+  const resolved = options?.resolveLink?.(safe)
+  if (resolved === false) return labelHtml
+  const href = typeof resolved === "string" ? resolved : resolved?.href ?? safe
+  const external =
+    typeof resolved === "object" && resolved !== null && typeof resolved.external === "boolean"
+      ? resolved.external
+      : /^https?:\/\//i.test(href)
+  const target = external ? ' target="_blank" rel="noopener noreferrer"' : ""
+  const titleAttr = title ? ` title="${escapeHtml(title)}"` : ""
+  return `<a href="${escapeHtml(href)}"${titleAttr}${target}>${labelHtml}</a>`
+}
+
+export function renderInline(input, options = {}) {
   const stash = []
   const put = (html) => {
     const token = `\uE000${stash.length}\uE001`
@@ -399,12 +419,8 @@ export function renderInline(input) {
   })
 
   text = text.replace(/\[([^\]]+)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/g, (_, label, url, title) => {
-    const safe = safeUrl(url)
-    const labelHtml = renderInline(label)
-    if (!safe) return put(labelHtml)
-    const external = /^https?:\/\//i.test(safe) ? ' target="_blank" rel="noopener noreferrer"' : ""
-    const titleAttr = title ? ` title="${escapeHtml(title)}"` : ""
-    return put(`<a href="${escapeHtml(safe)}"${titleAttr}${external}>${labelHtml}</a>`)
+    const labelHtml = renderInline(label, options)
+    return put(renderAnchor(url, labelHtml, title, options))
   })
 
   text = text.replace(/<((?:https?:\/\/|mailto:)[^>\s]+)>/g, (_, url) => {
@@ -420,6 +436,8 @@ export function renderInline(input) {
     if (!safe) return `${lead}${put(escapeHtml(url))}`
     return `${lead}${put(`<a href="${escapeHtml(safe)}" target="_blank" rel="noopener noreferrer">${escapeHtml(url)}</a>`)}`
   })
+
+  text = text.replace(/<br\s*\/?>/gi, () => put("<br>"))
 
   text = escapeHtml(text)
 
@@ -447,6 +465,24 @@ function leadingSpaces(line) {
     else break
   }
   return count
+}
+
+function stripIndent(line, columns) {
+  let removed = 0
+  let index = 0
+  while (index < line.length && removed < columns) {
+    const character = line[index]
+    if (character === " ") {
+      removed++
+      index++
+    } else if (character === "\t") {
+      removed += 4 - (removed % 4)
+      index++
+    } else {
+      break
+    }
+  }
+  return line.slice(index)
 }
 
 function splitTableRow(line) {
@@ -500,7 +536,7 @@ function isBlockStart(lines, index) {
   )
 }
 
-function parseList(lines, start, baseIndent) {
+function parseList(lines, start, baseIndent, options) {
   const firstMatch = lines[start].match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/)
   const ordered = firstMatch ? /\d/.test(firstMatch[2]) : false
   const tag = ordered ? "ol" : "ul"
@@ -542,12 +578,31 @@ function parseList(lines, start, baseIndent) {
         break
       }
 
+      const fence = lines[index].match(/^\s*(`{3,}|~{3,})/)
+      if (fence) {
+        const marker = fence[1]
+        const character = marker[0]
+        const indent = leadingSpaces(lines[index].match(/^(\s*)/)[1])
+        const blockLines = [stripIndent(lines[index], indent)]
+        index++
+        while (index < lines.length) {
+          const candidate = lines[index]
+          const stripped = stripIndent(candidate, indent)
+          const close = stripped.match(/^\s{0,3}(`{3,}|~{3,})\s*$/)
+          blockLines.push(stripped)
+          index++
+          if (close && close[1][0] === character && close[1].length >= marker.length) break
+        }
+        extra.push({ html: renderMarkdown(blockLines.join("\n"), options) })
+        continue
+      }
+
       const sub = lines[index].match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/)
       const lineIndent = leadingSpaces(lines[index])
       if (lineIndent > baseIndent) {
         if (sub && leadingSpaces(sub[1]) > baseIndent) {
-          const nested = parseList(lines, index, leadingSpaces(sub[1]))
-          extra.push(nested.html)
+          const nested = parseList(lines, index, leadingSpaces(sub[1]), options)
+          extra.push({ html: nested.html })
           index = nested.next
           continue
         }
@@ -572,11 +627,11 @@ function parseList(lines, start, baseIndent) {
       itemSource = task[2]
     }
 
-    let itemHtml = checkbox + renderInline(itemSource)
+    let itemHtml = checkbox + renderInline(itemSource, options)
     for (const part of extra) {
       if (!part) continue
-      if (part.startsWith("<ul") || part.startsWith("<ol")) itemHtml += part
-      else itemHtml += ` ${renderInline(part)}`
+      if (typeof part === "object" && part.html) itemHtml += part.html
+      else if (typeof part === "string") itemHtml += ` ${renderInline(part, options)}`
     }
     html += `<li>${itemHtml}</li>`
   }
@@ -585,7 +640,7 @@ function parseList(lines, start, baseIndent) {
   return { html, next: index }
 }
 
-function renderTable(lines, start) {
+function renderTable(lines, start, options) {
   const header = splitTableRow(lines[start])
   const delimiter = splitTableRow(lines[start + 1])
   const aligns = delimiter.map((cell) => {
@@ -601,7 +656,7 @@ function renderTable(lines, start) {
 
   let html = "<table><thead><tr>"
   header.forEach((cell, column) => {
-    html += `<th${cellStyle(column)}>${renderInline(cell)}</th>`
+    html += `<th${cellStyle(column)}>${renderInline(cell, options)}</th>`
   })
   html += "</tr></thead><tbody>"
 
@@ -610,7 +665,7 @@ function renderTable(lines, start) {
     const cells = splitTableRow(lines[index])
     html += "<tr>"
     for (let column = 0; column < header.length; column++) {
-      html += `<td${cellStyle(column)}>${renderInline(cells[column] ?? "")}</td>`
+      html += `<td${cellStyle(column)}>${renderInline(cells[column] ?? "", options)}</td>`
     }
     html += "</tr>"
     index++
@@ -619,7 +674,7 @@ function renderTable(lines, start) {
   return { html, next: index }
 }
 
-export function renderMarkdown(markdown) {
+export function renderMarkdown(markdown, options = {}) {
   const lines = String(markdown ?? "")
     .replace(/\r\n?/g, "\n")
     .split("\n")
@@ -660,7 +715,7 @@ export function renderMarkdown(markdown) {
       const match = line.match(/^\s{0,3}(#{1,6})(?:\s+|$)(.*)$/)
       const level = match[1].length
       const content = match[2].replace(/\s+#+\s*$/, "").trim()
-      blocks.push(`<h${level}>${renderInline(content)}</h${level}>`)
+      blocks.push(`<h${level}>${renderInline(content, options)}</h${level}>`)
       index++
       continue
     }
@@ -687,12 +742,12 @@ export function renderMarkdown(markdown) {
         }
         break
       }
-      blocks.push(`<blockquote>${renderMarkdown(inner.join("\n"))}</blockquote>`)
+      blocks.push(`<blockquote>${renderMarkdown(inner.join("\n"), options)}</blockquote>`)
       continue
     }
 
     if (isTableStart(lines, index)) {
-      const table = renderTable(lines, index)
+      const table = renderTable(lines, index, options)
       blocks.push(table.html)
       index = table.next
       continue
@@ -700,7 +755,7 @@ export function renderMarkdown(markdown) {
 
     if (isListItem(line)) {
       const indent = leadingSpaces(line.match(/^(\s*)/)[1])
-      const list = parseList(lines, index, indent)
+      const list = parseList(lines, index, indent, options)
       blocks.push(list.html)
       index = list.next
       continue
@@ -720,7 +775,7 @@ export function renderMarkdown(markdown) {
         const hardBreak = / {2,}$/.test(part) || /\\$/.test(part)
         let content = part.trim()
         if (content.endsWith("\\")) content = content.slice(0, -1).trimEnd()
-        return renderInline(content) + (hardBreak && lineIndex < paragraph.length - 1 ? "<br>" : "")
+        return renderInline(content, options) + (hardBreak && lineIndex < paragraph.length - 1 ? "<br>" : "")
       })
       .join("\n")
     blocks.push(`<p>${rendered}</p>`)
@@ -729,7 +784,7 @@ export function renderMarkdown(markdown) {
   return blocks.join("\n")
 }
 
-const PAGE_STYLE = `
+export const PAGE_STYLE = `
 :root {
   color-scheme: dark;
   --bg: #0d1117;
@@ -849,7 +904,7 @@ img { max-width: 100%; height: auto; border-radius: 8px; }
 ::selection { background: #264f78; }
 `
 
-const VARIABLE_HIGHLIGHT_SCRIPT = `<script>
+export const VARIABLE_HIGHLIGHT_SCRIPT = `<script>
 (() => {
   const clearSelection = () => {
     document.querySelectorAll("code [data-variable].var-selected").forEach((element) => {
@@ -878,7 +933,7 @@ const VARIABLE_HIGHLIGHT_SCRIPT = `<script>
 `
 
 export async function buildHtml(markdown) {
-  const content = await highlightCodeBlocks(renderMarkdown(markdown))
+  const content = await renderMarkdownDocument(markdown)
   return `<!doctype html>
 <html lang="ar" dir="rtl">
 <head>
