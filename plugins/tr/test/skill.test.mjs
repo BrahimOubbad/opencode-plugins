@@ -56,7 +56,7 @@ test("parses reply and skill arguments including force", () => {
     skillId: "my-skill",
     force: true,
   })
-  assert.throws(() => parseTrArguments("--force"), /Usage: \/tr/)
+  assert.deepEqual(parseTrArguments("--force"), { mode: "reply", force: true })
   assert.throws(() => parseTrArguments("@foo bar"), /Usage: \/tr/)
   assert.throws(() => parseTrArguments("@../bad"), /Invalid skill name/)
 })

@@ -1,19 +1,14 @@
 /** @jsxImportSource @opentui/solid */
 import { createSignal, onCleanup, Show } from "solid-js"
-import {
-  buildHtml,
-  extractLastAssistantMarkdown,
-  openInBrowser,
-  translateToArabic,
-  writeHtmlFile,
-} from "./lib.js"
+import { extractLastAssistantMarkdown, openInBrowser } from "./lib.js"
 import {
   buildSkillHtml,
   parseTrArguments,
-  translateProtectedMarkdown,
   translateSkillDocumentation,
   writeSkillHtmlFile,
 } from "./skill.js"
+import { translateReplyWithCache } from "./reply.js"
+import { startDashboardServer } from "./dashboard.js"
 
 const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
 
@@ -26,11 +21,41 @@ function formatSkillProgress(progress) {
   return base
 }
 
+function skillDashboardProgress(progress) {
+  const base = `@${progress.skillId} · ${progress.path} (${progress.fileIndex}/${progress.fileCount})`
+  if (progress.reused) {
+    return { message: `${base} — ملف محفوظ`, progress: progress.fileIndex / progress.fileCount }
+  }
+  if (progress.status === "chunk" && progress.chunkCount > 1) {
+    const fraction =
+      (progress.fileIndex - 1 + (progress.chunkIndex - 1) / progress.chunkCount) / progress.fileCount
+    return { message: `${base} — جزء ${progress.chunkIndex}/${progress.chunkCount}`, progress: fraction }
+  }
+  if (progress.status === "done") {
+    return { message: `${base} — تم`, progress: progress.fileIndex / progress.fileCount }
+  }
+  if (progress.status === "translating") {
+    return { message: `${base} — جاري الترجمة`, progress: (progress.fileIndex - 1) / progress.fileCount }
+  }
+  return { message: base, progress: (progress.fileIndex - 1) / progress.fileCount }
+}
+
 export default {
   id: "tm.tui",
   setup(context) {
     const [active, setActive] = createSignal(0)
     const [status, setStatus] = createSignal("/tr")
+    let dashboardPromise
+
+    function getDashboard() {
+      if (!dashboardPromise) {
+        dashboardPromise = startDashboardServer().catch((error) => {
+          dashboardPromise = undefined
+          throw error
+        })
+      }
+      return dashboardPromise
+    }
 
     function TmLoading() {
       const [frame, setFrame] = createSignal(0)
@@ -88,19 +113,33 @@ export default {
 
             setActive((count) => count + 1)
             setStatus(command.mode === "skill" ? `/tr @${command.skillId}` : "/tr")
+            let dashboard = null
             try {
               if (command.mode === "skill") {
                 const { skillId } = command
+                dashboard = await getDashboard()
+                dashboard.begin({
+                  kind: "skill",
+                  id: skillId,
+                  title: `/tr @${skillId}`,
+                  message: "بدء ترجمة المهارة…",
+                })
+                if (dashboard.clientCount === 0) openInBrowser(dashboard.url)
+
                 const result = await translateSkillDocumentation({
                   skillId,
                   client: context.client,
                   force: command.force,
-                  onProgress: (progress) => setStatus(formatSkillProgress(progress)),
+                  onProgress: (progress) => {
+                    setStatus(formatSkillProgress(progress))
+                    dashboard.update(skillDashboardProgress(progress))
+                  },
                 })
                 setStatus(`/tr @${skillId} rendering`)
+                dashboard.update({ message: "جاري إنشاء صفحة المهارة…", progress: 1 })
                 const html = await buildSkillHtml({ skillId, files: result.pages })
-                const file = await writeSkillHtmlFile(html, { skillId })
-                openInBrowser(file)
+                await writeSkillHtmlFile(html, { skillId })
+                dashboard.finish({ kind: "skill", id: skillId })
                 if (!command.force && result.reusedCount > 0) {
                   context.ui.toast.show({
                     title: "/tr archived",
@@ -128,14 +167,40 @@ export default {
               const markdown = extractLastAssistantMarkdown(messages)
               if (!markdown) throw new Error("No assistant reply with text found in this session")
 
-              const translated = await translateProtectedMarkdown(markdown, (chunk) =>
-                translateToArabic(context.client, chunk),
-              )
+              dashboard = await getDashboard()
+              dashboard.begin({
+                kind: "reply",
+                id: null,
+                title: "/tr",
+                message: "جاري ترجمة آخر رد…",
+              })
+              if (dashboard.clientCount === 0) openInBrowser(dashboard.url)
 
-              const html = await buildHtml(translated)
-              const file = await writeHtmlFile(html)
-              openInBrowser(file)
+              const result = await translateReplyWithCache({
+                markdown,
+                client: context.client,
+                force: command.force,
+                onProgress: (progress) => {
+                  if (progress.phase === "cached") {
+                    setStatus("/tr cached")
+                    dashboard.update({ message: "تم العثور على ترجمة محفوظة", progress: 1 })
+                  } else {
+                    setStatus("/tr")
+                    dashboard.update({ message: "جاري ترجمة آخر رد…", progress: null })
+                  }
+                },
+              })
+              dashboard.finish({ kind: "reply", id: result.sourceHash })
+              if (result.cached && !command.force) {
+                context.ui.toast.show({
+                  title: "/tr cached",
+                  message: "Opened archived translation for the last reply",
+                  variant: "info",
+                  duration: 3000,
+                })
+              }
             } catch (error) {
+              if (dashboard) dashboard.fail()
               context.ui.toast.show({
                 title: "/tr failed",
                 message: error instanceof Error ? error.message : String(error),
@@ -150,5 +215,10 @@ export default {
         },
       ],
     }))
+
+    return () => {
+      if (!dashboardPromise) return
+      dashboardPromise.then((dashboard) => dashboard.close()).catch(() => {})
+    }
   },
 }

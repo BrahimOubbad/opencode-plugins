@@ -1,0 +1,141 @@
+import assert from "node:assert/strict"
+import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import test from "node:test"
+import { translateReplyWithCache } from "../reply.js"
+
+async function createTempDir(t) {
+  const directory = await mkdtemp(join(tmpdir(), "opencode-tr-reply-"))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  return directory
+}
+
+function fakeTranslator() {
+  const calls = []
+  const translate = async (chunk) => {
+    calls.push(chunk)
+    return `ARABIC ${chunk}`
+  }
+  translate.calls = calls
+  return translate
+}
+
+const markdown = [
+  "# Reply title",
+  "",
+  "Use `Modifier.Node` for the implementation.",
+  "",
+  "```kotlin",
+  "// keep this code comment untouched",
+  "val answer = 42 // trailing comment",
+  "```",
+  "",
+  "Closing paragraph.",
+].join("\n")
+
+test("caches the last reply translation and reuses it without model calls", async (t) => {
+  const archiveRoot = await createTempDir(t)
+  const translate = fakeTranslator()
+  const options = { markdown, archiveRoot, translate, retryDelayMs: 0 }
+
+  const first = await translateReplyWithCache(options)
+  assert.equal(first.cached, false)
+  assert.equal(translate.calls.length, 1)
+  assert.ok(!translate.calls[0].includes("Modifier.Node"))
+  assert.ok(!translate.calls[0].includes("keep this code comment untouched"))
+  assert.ok(!translate.calls[0].includes("val answer = 42"))
+  assert.match(
+    first.translated,
+    /```kotlin\n\/\/ keep this code comment untouched\nval answer = 42 \/\/ trailing comment\n```/,
+  )
+  assert.match(first.translated, /`Modifier\.Node`/)
+  assert.match(first.html, /class="shiki-code language-kotlin"/)
+  assert.ok(first.html.includes('data-variable="answer" data-declaration="true"'))
+  await access(join(first.archiveDir, "translation.md"))
+  await access(join(first.archiveDir, "meta.json"))
+
+  const history = JSON.parse(await readFile(first.historyFile, "utf8"))
+  assert.equal(history.entries.length, 1)
+  assert.equal(history.entries[0].sourceHash, first.sourceHash)
+  assert.equal(history.entries[0].cached, false)
+  assert.match(history.entries[0].preview, /Reply title/)
+
+  const second = await translateReplyWithCache(options)
+  assert.equal(second.cached, true)
+  assert.equal(translate.calls.length, 1)
+  assert.equal(second.translated, first.translated)
+  assert.equal(second.html, first.html)
+  const updatedHistory = JSON.parse(await readFile(second.historyFile, "utf8"))
+  assert.equal(updatedHistory.entries.length, 1)
+  assert.equal(updatedHistory.entries[0].cached, true)
+  assert.equal(updatedHistory.entries[0].translatedAt, first.meta.translatedAt)
+})
+
+test("keeps reply history, deduplicates it, and supports force re-translation", async (t) => {
+  const archiveRoot = await createTempDir(t)
+  const translate = fakeTranslator()
+  const first = await translateReplyWithCache({ markdown, archiveRoot, translate, retryDelayMs: 0 })
+
+  const changedMarkdown = `${markdown}\n\nAnother paragraph in a new reply.`
+  const second = await translateReplyWithCache({
+    markdown: changedMarkdown,
+    archiveRoot,
+    translate,
+    retryDelayMs: 0,
+  })
+  assert.equal(second.cached, false)
+  assert.notEqual(second.sourceHash, first.sourceHash)
+  const callsAfterSecond = translate.calls.length
+
+  const history = JSON.parse(await readFile(second.historyFile, "utf8"))
+  assert.equal(history.entries.length, 2)
+  assert.equal(history.entries[0].sourceHash, second.sourceHash)
+  assert.equal(history.entries[1].sourceHash, first.sourceHash)
+
+  const repeated = await translateReplyWithCache({
+    markdown: changedMarkdown,
+    archiveRoot,
+    translate,
+    retryDelayMs: 0,
+  })
+  assert.equal(repeated.cached, true)
+  assert.equal(translate.calls.length, callsAfterSecond)
+  const dedupedHistory = JSON.parse(await readFile(repeated.historyFile, "utf8"))
+  assert.equal(dedupedHistory.entries.length, 2)
+  assert.equal(dedupedHistory.entries[0].sourceHash, second.sourceHash)
+
+  const forced = await translateReplyWithCache({
+    markdown: changedMarkdown,
+    archiveRoot,
+    translate,
+    force: true,
+    retryDelayMs: 0,
+  })
+  assert.equal(forced.cached, false)
+  assert.ok(translate.calls.length > callsAfterSecond)
+  const forcedHistory = JSON.parse(await readFile(forced.historyFile, "utf8"))
+  assert.equal(forcedHistory.entries.length, 2)
+  assert.equal(forcedHistory.entries[0].sourceHash, second.sourceHash)
+})
+
+test("re-translates when the archived reply code block no longer matches the source", async (t) => {
+  const archiveRoot = await createTempDir(t)
+  const translate = fakeTranslator()
+  const options = { markdown, archiveRoot, translate, retryDelayMs: 0 }
+  const first = await translateReplyWithCache(options)
+  const callsAfterFirst = translate.calls.length
+
+  const translationPath = join(first.archiveDir, "translation.md")
+  const cached = await readFile(translationPath, "utf8")
+  await writeFile(translationPath, cached.replace("val answer = 42", "val answer = 99"), "utf8")
+
+  const second = await translateReplyWithCache(options)
+  assert.equal(second.cached, false)
+  assert.ok(translate.calls.length > callsAfterFirst)
+  assert.match(
+    second.translated,
+    /```kotlin\n\/\/ keep this code comment untouched\nval answer = 42 \/\/ trailing comment\n```/,
+  )
+  assert.ok(!second.translated.includes("val answer = 99"))
+})

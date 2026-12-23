@@ -31,7 +31,10 @@ export function parseTrArguments(input) {
     names.push(token)
   }
 
-  if (names.length !== 1) throw new Error("Usage: /tr [--force] @skill-name")
+  if (names.length !== 1) {
+    if (names.length === 0 && force) return { mode: "reply", force: true }
+    throw new Error("Usage: /tr [--force] [@skill-name]")
+  }
   const candidate = names[0].startsWith("@") ? names[0].slice(1) : names[0]
   if (!SKILL_ID_PATTERN.test(candidate)) throw new Error(`Invalid skill name: ${names[0]}`)
   return { mode: "skill", skillId: candidate, force }
@@ -249,7 +252,7 @@ export function splitMarkdownIntoChunks(markdown, maxChars = 6000) {
   return chunks
 }
 
-async function atomicWrite(file, content) {
+export async function atomicWrite(file, content) {
   await mkdir(dirname(file), { recursive: true })
   const temporary = `${file}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`
   await writeFile(temporary, content, "utf8")
@@ -445,7 +448,7 @@ function collectFencedBlocks(markdown) {
   return blocks
 }
 
-function protectedBlocksPreserved(source, translated) {
+export function protectedBlocksPreserved(source, translated) {
   const sourceBlocks = collectFencedBlocks(source)
   const translatedBlocks = collectFencedBlocks(translated)
   if (sourceBlocks.length !== translatedBlocks.length) return false

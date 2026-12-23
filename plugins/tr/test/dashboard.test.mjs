@@ -1,0 +1,191 @@
+import assert from "node:assert/strict"
+import { get } from "node:http"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import test from "node:test"
+import { TrDashboard } from "../dashboard.js"
+
+const replyHash = "a".repeat(64)
+
+async function seedArchives() {
+  const root = await mkdtemp(join(tmpdir(), "opencode-tr-dashboard-seed-"))
+  const skillsRoot = join(root, "skills")
+  const repliesRoot = join(root, "replies")
+  const skillDir = join(skillsRoot, "jetpack-compose-performance")
+  await mkdir(join(skillDir, "html"), { recursive: true })
+  await writeFile(
+    join(skillDir, "manifest.json"),
+    JSON.stringify({
+      updatedAt: "2026-12-23T12:00:00.000Z",
+      files: { "SKILL.md": {}, "references/layouts.md": {} },
+    }),
+    "utf8",
+  )
+  await writeFile(join(skillDir, "html", "latest.html"), "<html><body><h1>Skill viewer</h1></body></html>", "utf8")
+  await mkdir(join(repliesRoot, replyHash), { recursive: true })
+  await writeFile(
+    join(repliesRoot, "history.json"),
+    JSON.stringify({
+      version: 1,
+      entries: [
+        {
+          sourceHash: replyHash,
+          preview: "Replies preview text",
+          translatedAt: "2026-12-23T13:00:00.000Z",
+          lastOpenedAt: "2026-12-23T13:05:00.000Z",
+        },
+      ],
+    }),
+    "utf8",
+  )
+  await writeFile(
+    join(repliesRoot, replyHash, "translation.md"),
+    "# رد مترجم\n\n```kotlin\nval count = 1\n```\n",
+    "utf8",
+  )
+  return { root, skillsRoot, repliesRoot }
+}
+
+function connectEvents(url) {
+  return new Promise((resolve, reject) => {
+    const messages = []
+    const waiters = []
+    let buffer = ""
+    let responseRef = null
+    const request = get(new URL("/events", url), (response) => {
+      responseRef = response
+      response.setEncoding("utf8")
+      response.on("data", (chunk) => {
+        buffer += chunk
+        let boundary
+        while ((boundary = buffer.indexOf("\n\n")) >= 0) {
+          const block = buffer.slice(0, boundary)
+          buffer = buffer.slice(boundary + 2)
+          const dataLine = block.split("\n").find((line) => line.startsWith("data: "))
+          if (!dataLine) continue
+          try {
+            messages.push(JSON.parse(dataLine.slice(6)))
+          } catch {
+            continue
+          }
+          for (let index = waiters.length - 1; index >= 0; index--) {
+            const waiter = waiters[index]
+            if (messages.slice(waiter.from).some(waiter.predicate)) {
+              clearTimeout(waiter.timer)
+              waiters.splice(index, 1)
+              waiter.resolve()
+            }
+          }
+        }
+      })
+      resolve({
+        messages,
+        waitFor(predicate, from = 0, timeout = 3000) {
+          if (messages.slice(from).some(predicate)) return Promise.resolve()
+          return new Promise((resolveWait, rejectWait) => {
+            const waiter = {
+              from,
+              predicate,
+              resolve: resolveWait,
+              timer: setTimeout(() => {
+                const index = waiters.indexOf(waiter)
+                if (index >= 0) waiters.splice(index, 1)
+                rejectWait(new Error("Timed out waiting for dashboard SSE state"))
+              }, timeout),
+            }
+            waiters.push(waiter)
+          })
+        },
+        close() {
+          request.destroy()
+          responseRef?.destroy()
+        },
+      })
+    })
+    request.on("error", (error) => {
+      if (error.code !== "ECONNRESET") reject(error)
+    })
+  })
+}
+
+test("serves the dashboard, state, and archived content pages", async (t) => {
+  const { root, skillsRoot, repliesRoot } = await seedArchives()
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const dashboard = await new TrDashboard({ skillsRoot, repliesRoot }).start()
+  t.after(() => dashboard.close())
+
+  const homeResponse = await fetch(dashboard.url)
+  assert.equal(homeResponse.status, 200)
+  const html = await homeResponse.text()
+  assert.match(html, /id="loading-panel"/)
+  assert.match(html, /id="skills-list"/)
+  assert.match(html, /id="replies-list"/)
+  assert.match(html, /new EventSource\("\/events"\)/)
+  assert.match(html, /content-frame/)
+  for (const match of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+    assert.doesNotThrow(() => new Function(match[1]))
+  }
+
+  const state = await (await fetch(new URL("/api/state", dashboard.url))).json()
+  assert.equal(state.active, null)
+  assert.deepEqual(state.skills, [
+    {
+      id: "jetpack-compose-performance",
+      fileCount: 2,
+      updatedAt: "2026-12-23T12:00:00.000Z",
+    },
+  ])
+  assert.equal(state.replies.length, 1)
+  assert.equal(state.replies[0].sourceHash, replyHash)
+  assert.equal(state.replies[0].preview, "Replies preview text")
+
+  const skillResponse = await fetch(new URL("/content/skill/jetpack-compose-performance", dashboard.url))
+  assert.equal(skillResponse.status, 200)
+  assert.match(await skillResponse.text(), /Skill viewer/)
+  assert.equal((await fetch(new URL("/content/skill/bad-id", dashboard.url))).status, 404)
+
+  const replyResponse = await fetch(new URL(`/content/reply/${replyHash}`, dashboard.url))
+  assert.equal(replyResponse.status, 200)
+  const replyHtml = await replyResponse.text()
+  assert.match(replyHtml, /class="shiki-code language-kotlin"/)
+  assert.ok(replyHtml.includes('data-variable="count" data-declaration="true"'))
+  assert.equal((await fetch(new URL("/content/reply/not-a-hash", dashboard.url))).status, 404)
+  assert.equal((await fetch(new URL("/missing", dashboard.url))).status, 404)
+})
+
+test("streams loading and completion state over SSE to the open dashboard", async (t) => {
+  const { root, skillsRoot, repliesRoot } = await seedArchives()
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const dashboard = await new TrDashboard({ skillsRoot, repliesRoot }).start()
+  t.after(() => dashboard.close())
+
+  const events = await connectEvents(dashboard.url)
+  t.after(() => events.close())
+  await events.waitFor((message) => Array.isArray(message.skills) && Array.isArray(message.replies))
+  assert.equal(dashboard.clientCount, 1)
+
+  let from = events.messages.length
+  dashboard.begin({ kind: "reply", id: null, title: "/tr", message: "جاري ترجمة آخر رد…" })
+  await events.waitFor((message) => message.active?.message === "جاري ترجمة آخر رد…", from)
+
+  from = events.messages.length
+  dashboard.update({ message: "نصف الطريق", progress: 0.5 })
+  await events.waitFor((message) => message.active?.progress === 0.5, from)
+
+  from = events.messages.length
+  dashboard.finish({ kind: "reply", id: replyHash })
+  await events.waitFor(
+    (message) => message.active === null && message.completed?.kind === "reply" && message.completed?.id === replyHash,
+    from,
+  )
+
+  from = events.messages.length
+  dashboard.begin({ kind: "skill", id: "jetpack-compose-performance", title: "/tr @skill", message: "بدء" })
+  await events.waitFor((message) => message.active?.kind === "skill", from)
+
+  from = events.messages.length
+  dashboard.fail()
+  await events.waitFor((message) => message.active === null, from)
+  assert.equal(dashboard.clientCount, 1)
+})

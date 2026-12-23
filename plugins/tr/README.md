@@ -1,0 +1,190 @@
+# OpenCode `/tr` Plugin
+
+OpenCode plugin that translates the last assistant reply in the current session or an installed
+skill's documentation to Modern Standard Arabic and opens the translation as a standalone RTL HTML
+page with syntax-highlighted code.
+
+## Features
+
+- `/tr` translates the last assistant reply to Arabic, caches the translation, and appends it to local reply history.
+- `/tr @skill-name` translates an installed skill folder (for example `/tr @jetpack-compose-performance`) into a multi-page Arabic HTML viewer.
+- A single browser translation center lists all translated skills and reply history in one page; selecting an item shows it in the main pane.
+- Translation loading progress appears in the same open browser dashboard window. While the dashboard is connected, later translations update it without opening new windows.
+- The skill viewer has a collapsible folder sidebar, internal Markdown link navigation, and browser Back/Forward support.
+- Translated replies and skills are archived locally and reused on later runs without calling the translation model again.
+- `/tr --force` re-translates the last reply; `/tr @skill-name --force` re-translates every skill file and replaces the archived translation.
+- Preserves Markdown structure while keeping code blocks unchanged; long files are translated in safe chunks that never split fenced code blocks.
+- Code blocks, inline code, and code comments are masked before translation and restored exactly so they are never translated.
+- Code highlighting with [Shiki](https://shiki.style/) using the `github-dark-default` theme, including full Kotlin support.
+- Rainbow brackets colored by nesting depth, with matching open/close brackets sharing a color.
+- Rainbow variables colored consistently within each code block.
+- Click a variable to highlight all of its occurrences in the code block; the declaration gets a distinct background highlight.
+- Opens the generated HTML file in the default browser. The pages are fully offline and need no network access.
+- Works on Linux, macOS, and Windows.
+
+## Requirements
+
+- OpenCode 2.x with local plugin support
+- Node.js 20+ and npm
+- Access to the configured translation model in OpenCode: provider `opencode-go`, model `deepseek-v4.1-flash`
+
+If you use a different model, edit `TRANSLATION_MODEL` in `lib.js`.
+
+## Install
+
+Clone the plugins repository somewhere stable, then copy only this plugin into OpenCode's plugins
+directory and install its dependencies:
+
+```bash
+git clone https://github.com/BrahimOubbad/opencode-plugins.git ~/opencode-plugins
+mkdir -p ~/.config/opencode/plugins
+cp -r ~/opencode-plugins/plugins/tr ~/.config/opencode/plugins/tm
+cd ~/.config/opencode/plugins/tm
+npm install --omit=dev
+```
+
+If you already have this repository locally, copy `plugins/tr` from it instead:
+
+```bash
+cp -r /path/to/opencode-plugins/plugins/tr ~/.config/opencode/plugins/tm
+cd ~/.config/opencode/plugins/tm
+npm install --omit=dev
+```
+
+Then reload OpenCode (`/reload`) or restart the OpenCode client.
+
+## Usage
+
+### Translate the last reply
+
+Open a session, then run:
+
+```text
+/tr
+```
+
+The plugin translates the last assistant reply containing text and shows it in the browser translation
+center, caching the translation for later runs.
+
+Running `/tr` again on the same unchanged last reply reuses the archived translation and shows the
+page without calling the translation model. While the translation center tab is open, later
+translations update that same page with a loading bar instead of opening another window. To force a
+fresh translation:
+
+```text
+/tr --force
+```
+
+Aliases `/tm` and `/ar` do the same thing.
+
+### Translate a skill folder
+
+Pass a skill ID with `@`:
+
+```text
+/tr @jetpack-compose-performance
+```
+
+The plugin resolves the skill from OpenCode's skill directories (starting with
+`~/.config/opencode/skills/<skill-id>`), translates every Markdown file in the skill folder, and opens
+a multi-page viewer. Use the folder sidebar to switch files; links between skill Markdown files
+navigate inside the viewer, and external links open in a new tab.
+
+Force a full re-translation:
+
+```text
+/tr @jetpack-compose-performance --force
+```
+
+or:
+
+```text
+/tr --force @jetpack-compose-performance
+```
+
+## Translation center
+
+`/tr` opens a single local dashboard page served on `127.0.0.1` by the plugin:
+
+- Sidebar with **all translated skills** and **reply translation history**.
+- Main pane displays the selected skill viewer or translated reply page.
+- Loading progress for the active `/tr` job appears at the top of the main pane in the same open
+  dashboard window.
+- The dashboard connects to the plugin with server-sent events. If it is already open, no new browser
+  window is opened; if it was closed, the next `/tr` opens it again.
+- The dashboard server lives only while the OpenCode plugin process is running; archived skills and
+  replies remain in their archive folders.
+
+## Reply cache and history
+
+Translated assistant replies are stored under:
+
+```text
+~/.local/share/opencode/tr-replies/
+├── history.json
+└── <source-hash>/
+    ├── meta.json
+    └── translation.md
+```
+
+Repeated `/tr` runs reuse the cached translation when the extracted reply markdown and translation
+model match. `history.json` keeps up to 50 recent translations with a short source preview, source
+hash, model, and first/last-opened timestamps. If a cached translation's code block no longer matches
+the source, the reply is translated again. Override the archive root with
+`OPENCODE_TR_REPLY_ARCHIVE_ROOT` if needed.
+
+## Skill archive
+
+Translated skills are stored under:
+
+```text
+~/.local/share/opencode/tr-skills/<skill-id>/
+├── manifest.json
+├── html/latest.html
+└── translations/...
+```
+
+The manifest records source content hashes and the translation model. On later runs:
+
+- unchanged skills reopen from the archived translations without model calls;
+- changed or newly added Markdown files are translated and the rest are reused;
+- removed Markdown files are pruned from the archive;
+- `--force` retranslates every file;
+- a missing or corrupt archive is rebuilt automatically.
+
+Override the archive root with `OPENCODE_TR_ARCHIVE_ROOT` if needed.
+
+## Update
+
+```bash
+cd ~/opencode-plugins
+git pull
+rm -rf ~/.config/opencode/plugins/tm
+cp -r plugins/tr ~/.config/opencode/plugins/tm
+cd ~/.config/opencode/plugins/tm
+npm install --omit=dev
+```
+
+Then run `/reload` in OpenCode.
+
+## Verify installation
+
+```bash
+cd ~/.config/opencode/plugins/tm
+npm test
+```
+
+Or test every plugin from the repository root:
+
+```bash
+cd ~/opencode-plugins
+npm test
+```
+
+## Uninstall
+
+```bash
+rm -rf ~/.config/opencode/plugins/tm
+```
+
+Then reload OpenCode.
