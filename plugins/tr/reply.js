@@ -41,7 +41,14 @@ function modelMatches(meta) {
 }
 
 function previewOf(markdown) {
-  return String(markdown).replace(/\s+/g, " ").trim().slice(0, 180)
+  return String(markdown)
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`([^`]*)`/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/[#>*_~|]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 180)
 }
 
 async function updateHistory(historyFile, entry) {
@@ -119,7 +126,7 @@ export async function translateReplyWithCache(options = {}) {
   const now = new Date().toISOString()
   await updateHistory(historyFile, {
     sourceHash: hash,
-    preview: previewOf(source),
+    preview: previewOf(translatedMarkdown),
     model: { ...TRANSLATION_MODEL },
     translatedAt: meta.translatedAt,
     lastOpenedAt: now,

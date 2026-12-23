@@ -44,7 +44,7 @@ async function seedArchives() {
     "# رد مترجم\n\n```kotlin\nval count = 1\n```\n",
     "utf8",
   )
-  return { root, skillsRoot, repliesRoot }
+  return { root, skillsRoot, repliesRoot, settingsFile: join(root, "settings.json") }
 }
 
 function connectEvents(url) {
@@ -110,17 +110,21 @@ function connectEvents(url) {
 }
 
 test("serves the dashboard, state, and archived content pages", async (t) => {
-  const { root, skillsRoot, repliesRoot } = await seedArchives()
+  const { root, skillsRoot, repliesRoot, settingsFile } = await seedArchives()
   t.after(() => rm(root, { recursive: true, force: true }))
-  const dashboard = await new TrDashboard({ skillsRoot, repliesRoot }).start()
+  const dashboard = await new TrDashboard({ skillsRoot, repliesRoot, settingsFile }).start()
   t.after(() => dashboard.close())
 
   const homeResponse = await fetch(dashboard.url)
   assert.equal(homeResponse.status, 200)
   const html = await homeResponse.text()
-  assert.match(html, /id="loading-panel"/)
+  assert.match(html, /id="loading-strip"/)
   assert.match(html, /id="skills-list"/)
   assert.match(html, /id="replies-list"/)
+  assert.match(html, /id="settings-modal"/)
+  assert.match(html, /id="theme-options"/)
+  assert.match(html, /id="tab-options"/)
+  assert.match(html, /data-theme="dark"/)
   assert.match(html, /new EventSource\("\/events"\)/)
   assert.match(html, /content-frame/)
   for (const match of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
@@ -129,6 +133,7 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
 
   const state = await (await fetch(new URL("/api/state", dashboard.url))).json()
   assert.equal(state.active, null)
+  assert.deepEqual(state.settings, { theme: "dark", defaultTab: "all", autoSelectLatest: true })
   assert.deepEqual(state.skills, [
     {
       id: "jetpack-compose-performance",
@@ -138,7 +143,7 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
   ])
   assert.equal(state.replies.length, 1)
   assert.equal(state.replies[0].sourceHash, replyHash)
-  assert.equal(state.replies[0].preview, "Replies preview text")
+  assert.match(state.replies[0].preview, /رد مترجم/)
 
   const skillResponse = await fetch(new URL("/content/skill/jetpack-compose-performance", dashboard.url))
   assert.equal(skillResponse.status, 200)
@@ -152,12 +157,50 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
   assert.ok(replyHtml.includes('data-variable="count" data-declaration="true"'))
   assert.equal((await fetch(new URL("/content/reply/not-a-hash", dashboard.url))).status, 404)
   assert.equal((await fetch(new URL("/missing", dashboard.url))).status, 404)
+
+  const savedResponse = await fetch(new URL("/api/settings", dashboard.url), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ theme: "light", defaultTab: "skills", autoSelectLatest: false }),
+  })
+  assert.equal(savedResponse.status, 200)
+  assert.deepEqual(await savedResponse.json(), {
+    theme: "light",
+    defaultTab: "skills",
+    autoSelectLatest: false,
+  })
+  const updatedState = await (await fetch(new URL("/api/state", dashboard.url))).json()
+  assert.deepEqual(updatedState.settings, {
+    theme: "light",
+    defaultTab: "skills",
+    autoSelectLatest: false,
+  })
+
+  const persisted = await new TrDashboard({ skillsRoot, repliesRoot, settingsFile }).start()
+  t.after(() => persisted.close())
+  const persistedState = await (await fetch(new URL("/api/state", persisted.url))).json()
+  assert.deepEqual(persistedState.settings, {
+    theme: "light",
+    defaultTab: "skills",
+    autoSelectLatest: false,
+  })
+
+  const invalidResponse = await fetch(new URL("/api/settings", dashboard.url), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ theme: "neon", defaultTab: "bad", autoSelectLatest: "yes" }),
+  })
+  assert.deepEqual(await invalidResponse.json(), {
+    theme: "dark",
+    defaultTab: "all",
+    autoSelectLatest: true,
+  })
 })
 
 test("streams loading and completion state over SSE to the open dashboard", async (t) => {
-  const { root, skillsRoot, repliesRoot } = await seedArchives()
+  const { root, skillsRoot, repliesRoot, settingsFile } = await seedArchives()
   t.after(() => rm(root, { recursive: true, force: true }))
-  const dashboard = await new TrDashboard({ skillsRoot, repliesRoot }).start()
+  const dashboard = await new TrDashboard({ skillsRoot, repliesRoot, settingsFile }).start()
   t.after(() => dashboard.close())
 
   const events = await connectEvents(dashboard.url)

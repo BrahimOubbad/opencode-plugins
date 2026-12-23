@@ -59,6 +59,7 @@ test("caches the last reply translation and reuses it without model calls", asyn
   assert.equal(history.entries.length, 1)
   assert.equal(history.entries[0].sourceHash, first.sourceHash)
   assert.equal(history.entries[0].cached, false)
+  assert.match(history.entries[0].preview, /^ARABIC/)
   assert.match(history.entries[0].preview, /Reply title/)
 
   const second = await translateReplyWithCache(options)

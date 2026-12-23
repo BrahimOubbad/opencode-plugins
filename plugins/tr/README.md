@@ -106,7 +106,9 @@ or:
 
 `/tr` opens a single local dashboard page served on `127.0.0.1` by the plugin:
 
-- Sidebar with **all translated skills** and **reply translation history**.
+- IDE-style workspace with a top bar, **All / Skills / Reply history** tabs, search, grouped history
+  by date, and breadcrumbs over the content pane.
+- Sidebar with **all translated skills** and **reply translation history** using translated previews.
 - Main pane displays the selected skill viewer or translated reply page.
 - Loading progress for the active `/tr` job appears at the top of the main pane in the same open
   dashboard window.
@@ -114,6 +116,19 @@ or:
   window is opened; if it was closed, the next `/tr` opens it again.
 - The dashboard server lives only while the OpenCode plugin process is running; archived skills and
   replies remain in their archive folders.
+
+### Settings
+
+Open **الإعدادات** from the top bar to manage dashboard settings:
+
+- **Theme**: dark, light, or system.
+- **Default tab**: All, Skills, or Reply history.
+- **Auto-select latest translation**: automatically open a newly completed translation in the content
+  pane.
+
+Settings are saved on the plugin side in `~/.local/share/opencode/tr-dashboard/settings.json`
+(override with `OPENCODE_TR_DASHBOARD_SETTINGS`) so they persist across random local dashboard ports
+and browser restarts.
 
 ## Reply cache and history
 
