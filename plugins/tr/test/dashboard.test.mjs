@@ -137,7 +137,7 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
   assert.match(html, /id="theme-options"/)
   assert.match(html, /id="tab-options"/)
   assert.match(html, /id="preview-panel"/)
-  assert.match(html, /id="preview-text"/)
+  assert.match(html, /id="preview-frame"/)
   assert.match(html, /id="preview-toggle"/)
   assert.match(html, /id="mode-toggle"/)
   assert.match(html, /data-view-mode="translated"/)
@@ -291,7 +291,14 @@ test("waits for preview confirmation or cancellation before translation", async 
   })
   const stateWithPreview = await (await fetch(new URL("/api/state", dashboard.url))).json()
   assert.equal(stateWithPreview.preview.kind, "reply")
-  assert.equal(stateWithPreview.preview.source, "Original text before translation")
+  assert.equal(stateWithPreview.preview.source, undefined)
+  const previewPageResponse = await fetch(
+    new URL(`/api/preview/page?id=${encodeURIComponent(stateWithPreview.preview.id)}&index=0`, dashboard.url),
+  )
+  assert.equal(previewPageResponse.status, 200)
+  const previewHtml = await previewPageResponse.text()
+  assert.match(previewHtml, /<p>Original text before translation<\/p>/)
+  assert.match(previewHtml, /معاينة النص الأصلي/)
   const confirmResponse = await fetch(new URL("/api/preview", dashboard.url), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -301,15 +308,31 @@ test("waits for preview confirmation or cancellation before translation", async 
   assert.equal(await pending, true)
   const afterConfirm = await (await fetch(new URL("/api/state", dashboard.url))).json()
   assert.equal(afterConfirm.preview, null)
+  assert.equal(
+    (
+      await fetch(
+        new URL(`/api/preview/page?id=${encodeURIComponent(stateWithPreview.preview.id)}&index=0`, dashboard.url),
+      )
+    ).status,
+    404,
+  )
 
   const pendingCancel = dashboard.requestPreview({
     kind: "skill",
     id: "jetpack-compose-performance",
     title: "/tr @jetpack-compose-performance",
-    files: [{ path: "SKILL.md", text: "Skill source" }],
+    files: [{ path: "SKILL.md", text: "# Skill source\n\n**Bold** text" }],
   })
   const stateWithFilePreview = await (await fetch(new URL("/api/state", dashboard.url))).json()
   assert.equal(stateWithFilePreview.preview.files[0].path, "SKILL.md")
+  assert.equal(stateWithFilePreview.preview.files[0].text, undefined)
+  const skillPreviewResponse = await fetch(
+    new URL(`/api/preview/page?id=${encodeURIComponent(stateWithFilePreview.preview.id)}&index=0`, dashboard.url),
+  )
+  assert.equal(skillPreviewResponse.status, 200)
+  const skillPreviewHtml = await skillPreviewResponse.text()
+  assert.match(skillPreviewHtml, /<h1>Skill source<\/h1>/)
+  assert.match(skillPreviewHtml, /<strong>Bold<\/strong>/)
   const cancelResponse = await fetch(new URL("/api/preview", dashboard.url), {
     method: "POST",
     headers: { "Content-Type": "application/json" },

@@ -310,23 +310,13 @@ button, input, select { font: inherit; }
 }
 .preview-file:hover { border-color: var(--accent-border); color: var(--text); }
 .preview-file.active { background: var(--accent-bg); border-color: var(--accent-border); color: var(--text-strong); }
-.preview-text {
+.preview-frame {
   flex: 1;
+  width: 100%;
   min-height: 0;
-  overflow: auto;
-  margin: 0;
-  padding: 16px 18px;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--panel);
-  color: var(--soft);
-  white-space: pre-wrap;
-  word-break: break-word;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Noto Naskh Arabic", monospace;
-  font-size: 12.5px;
-  line-height: 1.65;
-  text-align: start;
-  unicode-bidi: plaintext;
 }
 .preview-foot {
   display: flex;
@@ -497,7 +487,7 @@ button, input, select { font: inherit; }
             <span class="preview-badge">معاينة قبل الترجمة</span>
           </div>
           <div class="preview-files" id="preview-files" hidden></div>
-          <pre class="preview-text" id="preview-text" dir="auto"></pre>
+          <iframe class="preview-frame" id="preview-frame" title="معاينة النص قبل الترجمة"></iframe>
           <div class="preview-foot">
             <span class="preview-status" id="preview-status">راجع النص الأصلي قبل إرساله إلى الترجمة.</span>
             <button class="btn" id="preview-cancel" type="button">إلغاء</button>
@@ -594,7 +584,7 @@ button, input, select { font: inherit; }
   const previewTitle = document.getElementById("preview-title");
   const previewSubtitle = document.getElementById("preview-subtitle");
   const previewFiles = document.getElementById("preview-files");
-  const previewText = document.getElementById("preview-text");
+  const previewFrame = document.getElementById("preview-frame");
   const previewStatus = document.getElementById("preview-status");
   const previewCancel = document.getElementById("preview-cancel");
   const previewConfirm = document.getElementById("preview-confirm");
@@ -845,6 +835,8 @@ button, input, select { font: inherit; }
     const preview = state.preview;
     if (!preview) {
       previewPanel.hidden = true;
+      delete previewFrame.dataset.src;
+      previewFrame.src = "about:blank";
       previewId = null;
       previewFileIndex = 0;
       previewBusy = false;
@@ -860,6 +852,8 @@ button, input, select { font: inherit; }
     previewTitle.textContent = preview.title || "/tr";
     previewSubtitle.textContent = preview.subtitle || "";
     const files = Array.isArray(preview.files) ? preview.files : [];
+    const pageUrl =
+      "/api/preview/page?id=" + encodeURIComponent(preview.id) + "&index=" + previewFileIndex;
     if (files.length > 0) {
       previewFiles.hidden = false;
       previewFiles.replaceChildren();
@@ -876,14 +870,17 @@ button, input, select { font: inherit; }
         previewFiles.append(button);
       });
       const selectedFile = files[Math.min(previewFileIndex, files.length - 1)] || files[0];
-      previewText.textContent = selectedFile.text || "";
-      if (selectedFile.meta) previewSubtitle.textContent = (preview.subtitle ? preview.subtitle + " · " : "") + selectedFile.meta;
+      if (selectedFile.meta) {
+        previewSubtitle.textContent = (preview.subtitle ? preview.subtitle + " · " : "") + selectedFile.meta;
+      }
     } else {
       previewFiles.hidden = true;
       previewFiles.replaceChildren();
-      previewText.textContent = preview.source || "";
     }
-    previewText.scrollTop = 0;
+    if (previewFrame.dataset.src !== pageUrl) {
+      previewFrame.dataset.src = pageUrl;
+      previewFrame.src = pageUrl;
+    }
     previewConfirm.disabled = previewBusy;
     previewCancel.disabled = previewBusy;
   };
@@ -1131,6 +1128,7 @@ export class TrDashboard {
     this.replyHtmlCache = new Map()
     this.originalSkillCache = new Map()
     this.originalReplyCache = new Map()
+    this.previewHtmlCache = new Map()
     this.skillSourceOptions = Array.isArray(options.skillSourceRoots) ? { roots: options.skillSourceRoots } : {}
     this.broadcastChain = Promise.resolve()
     this.heartbeat = null
@@ -1216,6 +1214,7 @@ export class TrDashboard {
       previous(false)
     }
     return new Promise((resolvePreview) => {
+      this.previewHtmlCache.clear()
       this.preview = {
         ...job,
         id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
@@ -1425,12 +1424,21 @@ export class TrDashboard {
 
   async getState() {
     const [skills, replies] = await Promise.all([this.listSkills(), this.listReplies()])
+    const preview = this.preview
+      ? {
+          ...this.preview,
+          source: undefined,
+          files: Array.isArray(this.preview.files)
+            ? this.preview.files.map((file) => ({ path: file.path, meta: file.meta }))
+            : undefined,
+        }
+      : null
     return {
       skills,
       replies,
       active: this.active,
       completed: this.completed,
-      preview: this.preview,
+      preview,
       settings: this.settings,
     }
   }
@@ -1473,6 +1481,39 @@ export class TrDashboard {
     if (url.pathname === "/favicon.ico") {
       response.writeHead(204)
       response.end()
+      return
+    }
+    if (request.method === "GET" && url.pathname === "/api/preview/page") {
+      const id = url.searchParams.get("id")
+      const index = Number.parseInt(url.searchParams.get("index") || "0", 10)
+      if (!this.preview || this.preview.id !== id) {
+        sendNotFound(response)
+        return
+      }
+      let markdown
+      if (this.preview.kind === "reply") {
+        markdown = this.preview.source
+      } else if (Number.isInteger(index) && Array.isArray(this.preview.files)) {
+        markdown = this.preview.files[index]?.text
+      }
+      if (typeof markdown !== "string") {
+        sendNotFound(response)
+        return
+      }
+      try {
+        const cacheKey = `${this.preview.id}:${index}`
+        let html = this.previewHtmlCache.get(cacheKey)
+        if (!html) {
+          html = (await buildHtml(markdown)).replace(
+            "<title>الترجمة العربية</title>",
+            "<title>معاينة النص الأصلي</title>",
+          )
+          this.previewHtmlCache.set(cacheKey, html)
+        }
+        sendHtml(response, 200, html)
+      } catch {
+        sendHtml(response, 500, "<!doctype html><body>Preview failed</body>")
+      }
       return
     }
     if (url.pathname === "/api/state") {

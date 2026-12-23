@@ -118,8 +118,9 @@ or:
   `sources/` (older skill archives fall back to the installed skill folder).
 - Loading progress for the active `/tr` job appears at the top of the main pane in the same open
   dashboard window.
-- New translations first open a preview panel showing the original reply text or the pending skill
-  files with file switching, **ترجمة الآن**, and **إلغاء** before any model call starts.
+- New translations first open a preview panel showing the original reply or pending skill files
+  rendered as Markdown with file switching, **ترجمة الآن**, and **إلغاء** before any model call
+  starts.
 - The dashboard connects to the plugin with server-sent events. If it is already open, no new browser
   window is opened; if it was closed, the next `/tr` opens it again.
 - The dashboard server lives only while the OpenCode plugin process is running; archived skills and
