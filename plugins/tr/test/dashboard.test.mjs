@@ -181,6 +181,7 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
   const originalSkillHtml = await originalSkillResponse.text()
   assert.match(originalSkillHtml, /Original skill/)
   assert.match(originalSkillHtml, /النص الأصلي/)
+  assert.match(originalSkillHtml, /data-skill-page="SKILL\.md" dir="ltr" lang="en"/)
 
   const replyResponse = await fetch(new URL(`/content/reply/${replyHash}`, dashboard.url))
   assert.equal(replyResponse.status, 200)
@@ -194,6 +195,7 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
   )
   assert.equal(originalReplyResponse.status, 200)
   const originalReplyHtml = await originalReplyResponse.text()
+  assert.match(originalReplyHtml, /<html lang="en" dir="ltr">/)
   assert.match(originalReplyHtml, /Original reply/)
   assert.match(originalReplyHtml, /النص الأصلي/)
 
@@ -297,6 +299,7 @@ test("waits for preview confirmation or cancellation before translation", async 
   )
   assert.equal(previewPageResponse.status, 200)
   const previewHtml = await previewPageResponse.text()
+  assert.match(previewHtml, /<html lang="en" dir="ltr">/)
   assert.match(previewHtml, /<p>Original text before translation<\/p>/)
   assert.match(previewHtml, /معاينة النص الأصلي/)
   const confirmResponse = await fetch(new URL("/api/preview", dashboard.url), {
@@ -331,6 +334,7 @@ test("waits for preview confirmation or cancellation before translation", async 
   )
   assert.equal(skillPreviewResponse.status, 200)
   const skillPreviewHtml = await skillPreviewResponse.text()
+  assert.match(skillPreviewHtml, /<html lang="en" dir="ltr">/)
   assert.match(skillPreviewHtml, /<h1>Skill source<\/h1>/)
   assert.match(skillPreviewHtml, /<strong>Bold<\/strong>/)
   const cancelResponse = await fetch(new URL("/api/preview", dashboard.url), {

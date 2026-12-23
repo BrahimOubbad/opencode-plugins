@@ -2,7 +2,7 @@ import { createServer } from "node:http"
 import { readFile, readdir, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
-import { buildHtml } from "./lib.js"
+import { buildHtml, detectMarkdownDirection } from "./lib.js"
 import {
   atomicWrite,
   buildSkillHtml,
@@ -1323,7 +1323,10 @@ export class TrDashboard {
 
   async originalSkillHtml(skillId) {
     if (this.originalSkillCache.has(skillId)) return this.originalSkillCache.get(skillId)
-    const files = await this.loadOriginalSkillFiles(skillId)
+    const files = (await this.loadOriginalSkillFiles(skillId)).map((file) => {
+      const dir = detectMarkdownDirection(file.markdown)
+      return { ...file, dir, lang: dir === "ltr" ? "en" : "ar" }
+    })
     const html = (await buildSkillHtml({ skillId, files })).replace(
       `<title>@${skillId} — الترجمة العربية</title>`,
       `<title>@${skillId} — النص الأصلي</title>`,
@@ -1335,10 +1338,8 @@ export class TrDashboard {
   async originalReplyHtml(hash) {
     if (this.originalReplyCache.has(hash)) return this.originalReplyCache.get(hash)
     const source = await readFile(join(this.repliesRoot, hash, "source.md"), "utf8")
-    const html = (await buildHtml(source)).replace(
-      "<title>الترجمة العربية</title>",
-      "<title>النص الأصلي</title>",
-    )
+    const dir = detectMarkdownDirection(source)
+    const html = await buildHtml(source, { dir, lang: dir === "ltr" ? "en" : "ar", title: "النص الأصلي" })
     this.originalReplyCache.set(hash, html)
     return html
   }
@@ -1504,10 +1505,12 @@ export class TrDashboard {
         const cacheKey = `${this.preview.id}:${index}`
         let html = this.previewHtmlCache.get(cacheKey)
         if (!html) {
-          html = (await buildHtml(markdown)).replace(
-            "<title>الترجمة العربية</title>",
-            "<title>معاينة النص الأصلي</title>",
-          )
+          const dir = detectMarkdownDirection(markdown)
+          html = await buildHtml(markdown, {
+            dir,
+            lang: dir === "ltr" ? "en" : "ar",
+            title: "معاينة النص الأصلي",
+          })
           this.previewHtmlCache.set(cacheKey, html)
         }
         sendHtml(response, 200, html)

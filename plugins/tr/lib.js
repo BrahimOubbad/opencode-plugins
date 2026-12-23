@@ -932,20 +932,32 @@ export const VARIABLE_HIGHLIGHT_SCRIPT = `<script>
 </script>
 `
 
-export async function buildHtml(markdown) {
+export function detectMarkdownDirection(markdown) {
+  const prose = String(markdown ?? "")
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`[^`\n]*`/g, " ")
+  const arabic = (prose.match(/[\u0600-\u06FF]/g) || []).length
+  const latin = (prose.match(/[A-Za-z]/g) || []).length
+  return arabic > 0 && arabic >= latin * 0.5 ? "rtl" : "ltr"
+}
+
+export async function buildHtml(markdown, options = {}) {
+  const dir = options.dir === "ltr" ? "ltr" : "rtl"
+  const lang = options.lang === "en" ? "en" : options.lang === "ar" ? "ar" : dir === "ltr" ? "en" : "ar"
+  const title = escapeHtml(options.title ?? "الترجمة العربية")
   const content = await renderMarkdownDocument(markdown)
   return `<!doctype html>
-<html lang="ar" dir="rtl">
+<html lang="${lang}" dir="${dir}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<title>الترجمة العربية</title>
+<title>${title}</title>
 <style>${PAGE_STYLE}</style>
 </head>
 <body>
 <main>
-<article class="markdown">
+<article class="markdown" dir="${dir}">
 ${content}
 </article>
 </main>

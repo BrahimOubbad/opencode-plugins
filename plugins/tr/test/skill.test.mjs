@@ -381,8 +381,8 @@ test("builds a multipage skill viewer with folder navigation and rewritten links
 
   const html = await buildSkillHtml({ skillId: "jetpack-compose-performance", files })
   assert.match(html, /<html lang="ar" dir="rtl">/)
-  assert.match(html, /data-skill-page="SKILL\.md">/)
-  assert.match(html, /data-skill-page="references\/layouts\.md" hidden>/)
+  assert.match(html, /data-skill-page="SKILL\.md" dir="rtl" lang="ar">/)
+  assert.match(html, /data-skill-page="references\/layouts\.md" dir="rtl" lang="ar" hidden>/)
   assert.match(html, /class="tree-file active" data-skill-link="SKILL\.md"/)
   assert.match(html, /data-skill-link="references\/layouts\.md"/)
   assert.match(html, /<summary dir="ltr">references<\/summary>/)

@@ -989,12 +989,15 @@ export async function buildSkillHtml({ skillId, files }) {
 
   const renderedPages = []
   for (const file of orderedFiles) {
+    const dir = file.dir === "ltr" ? "ltr" : "rtl"
     const content = await renderMarkdownDocument(file.markdown, {
       resolveLink: (url) => resolveSkillMarkdownLink(url, file.path, knownPaths),
     })
     renderedPages.push({
       path: file.path,
       html: content,
+      dir,
+      lang: file.lang === "en" ? "en" : file.lang === "ar" ? "ar" : dir === "ltr" ? "en" : "ar",
       hidden: file.path === defaultPage ? "" : " hidden",
     })
   }
@@ -1005,7 +1008,7 @@ export async function buildSkillHtml({ skillId, files }) {
   const pagesHtml = renderedPages
     .map(
       (page) =>
-        `<article class="markdown skill-page" data-skill-page="${escapeHtml(page.path)}"${page.hidden}>\n<div class="page-path" dir="ltr">${escapeHtml(page.path)}</div>\n${page.html}\n</article>`,
+        `<article class="markdown skill-page" data-skill-page="${escapeHtml(page.path)}" dir="${page.dir}" lang="${page.lang}"${page.hidden}>\n<div class="page-path" dir="ltr">${escapeHtml(page.path)}</div>\n${page.html}\n</article>`,
     )
     .join("\n")
 

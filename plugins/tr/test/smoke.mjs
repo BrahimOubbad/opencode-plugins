@@ -37,6 +37,17 @@ test("detects JavaScript declarations and keeps plain text uncolored", async () 
   assert.ok(!plain.html.includes("data-variable="))
 })
 
+test("builds an LTR page when requested for original English content", async () => {
+  const html = await buildHtml("# Original title\n\nEnglish paragraph.", {
+    dir: "ltr",
+    lang: "en",
+    title: "النص الأصلي",
+  })
+  assert.match(html, /<html lang="en" dir="ltr">/)
+  assert.match(html, /<title>النص الأصلي<\/title>/)
+  assert.match(html, /<article class="markdown" dir="ltr">/)
+})
+
 test("renders fenced code blocks nested in list items without losing indentation", () => {
   const html = renderMarkdown(
     "- **Example**:\n\n  ```kotlin\n  fun main() {\n      println(1)\n  }\n  ```\n\n  <br />\n",
