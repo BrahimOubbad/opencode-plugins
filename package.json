@@ -1,0 +1,16 @@
+{
+  "name": "opencode-tr-plugin",
+  "version": "1.0.0",
+  "private": true,
+  "description": "OpenCode /tr plugin: translate the last assistant reply to Arabic and open a highlighted HTML page.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "shiki": "4.8.2"
+  }
+}

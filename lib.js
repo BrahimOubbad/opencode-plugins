@@ -1,0 +1,972 @@
+import { spawn } from "node:child_process"
+import { mkdir, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { bundledLanguages, codeToHtml } from "shiki"
+
+const CODE_THEME = "github-dark-default"
+const LANGUAGE_ALIASES = { gradle: "groovy" }
+const TYPED_DECLARATION_LANGUAGES = new Set(["kotlin", "kt", "kts", "scala", "swift"])
+const LAMBDA_ARROW_LANGUAGES = new Set(["kotlin", "kt", "kts"])
+const DECLARATION_BEFORE_PATTERN =
+  /(?:^|[^\w$])(?:val|var|let|const|mut|auto|bool|boolean|byte|char|double|float|int|long|short|string)[ \t]+$/
+const BRACKET_COLORS = ["#F2CC60", "#79C0FF", "#7EE787", "#D2A8FF", "#FFA657", "#FF7B72", "#56D4DD", "#FF9BCE"]
+const VARIABLE_COLORS = ["#61AFEF", "#98C379", "#E5C07B", "#C678DD", "#E06C75", "#56B6C2", "#D19A66", "#F0A6CA"]
+const CODE_KEYWORDS = new Set([
+  "_",
+  "abstract",
+  "and",
+  "as",
+  "break",
+  "by",
+  "case",
+  "catch",
+  "class",
+  "companion",
+  "const",
+  "constructor",
+  "continue",
+  "data",
+  "def",
+  "default",
+  "do",
+  "elif",
+  "else",
+  "enum",
+  "extends",
+  "false",
+  "field",
+  "final",
+  "finally",
+  "float",
+  "for",
+  "from",
+  "fun",
+  "func",
+  "function",
+  "get",
+  "if",
+  "implements",
+  "import",
+  "in",
+  "infix",
+  "init",
+  "inline",
+  "instanceof",
+  "int",
+  "interface",
+  "internal",
+  "is",
+  "it",
+  "lambda",
+  "lateinit",
+  "let",
+  "long",
+  "match",
+  "new",
+  "nil",
+  "none",
+  "not",
+  "null",
+  "object",
+  "open",
+  "operator",
+  "or",
+  "out",
+  "override",
+  "package",
+  "pass",
+  "private",
+  "protected",
+  "public",
+  "raise",
+  "return",
+  "sealed",
+  "set",
+  "static",
+  "struct",
+  "super",
+  "suspend",
+  "switch",
+  "tailrec",
+  "this",
+  "throw",
+  "throws",
+  "trait",
+  "true",
+  "try",
+  "type",
+  "typealias",
+  "typeof",
+  "val",
+  "var",
+  "void",
+  "when",
+  "where",
+  "while",
+  "with",
+  "yield",
+])
+const NON_VARIABLE_PREFIXES = [
+  "keyword",
+  "storage",
+  "constant",
+  "entity.name.function",
+  "entity.name.type",
+  "entity.name.class",
+  "entity.name.namespace",
+  "entity.name.module",
+  "entity.name.tag",
+  "entity.name.section",
+  "support.function",
+  "support.type",
+  "support.class",
+  "support.constant",
+  "variable.language",
+  "annotation",
+  "decorator",
+]
+
+function isNonVariableScope(scope) {
+  return (
+    NON_VARIABLE_PREFIXES.some((prefix) => scope === prefix || scope.startsWith(`${prefix}.`)) ||
+    scope.includes(".annotation") ||
+    scope.includes(".decorator")
+  )
+}
+
+export const TRANSLATION_PROMPT = `Translate the Markdown inside the <source_markdown> tags into clear Modern Standard Arabic.
+
+Rules:
+- Preserve the author's exact meaning. Do not add, remove, summarize, explain, or answer anything.
+- Translate all prose, headings, list items, table cells, blockquotes, link labels, and image alt text.
+- Do not translate or alter code blocks, inline code, URLs, file paths, command names, symbols, or technical identifiers.
+- Preserve every Markdown marker, structure, list numbering, table layout, line breaks, and code fence exactly.
+- Keep the existing formatting and order.
+- Output only the translated Markdown, with no surrounding code fence and no commentary.
+
+<source_markdown>
+__SOURCE__
+</source_markdown>`
+
+function escapeHtml(value) {
+  return String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;")
+}
+
+function decodeHtml(value) {
+  return String(value).replace(/&(lt|gt|quot|#39|amp);/g, (_, name) => {
+    if (name === "lt") return "<"
+    if (name === "gt") return ">"
+    if (name === "quot") return '"'
+    if (name === "#39") return "'"
+    return "&"
+  })
+}
+
+function sanitizeLanguage(value) {
+  return String(value ?? "").trim().toLowerCase().replace(/[^a-z0-9_+#.-]/g, "")
+}
+
+function resolveCodeLanguage(rawLanguage) {
+  const language = sanitizeLanguage(rawLanguage)
+  if (!language || language === "text") return "text"
+  const resolved = LANGUAGE_ALIASES[language] ?? language
+  return Object.hasOwn(bundledLanguages, resolved) ? resolved : "text"
+}
+
+function tokenInfo(token) {
+  const scopes = []
+  for (const explanation of token.explanation ?? []) {
+    for (const scope of explanation.scopes ?? []) {
+      if (scope.scopeName) scopes.push(scope.scopeName.toLowerCase())
+    }
+  }
+  const joined = scopes.join(" ")
+  const isComment = token.type === 1 || joined.includes("comment")
+  const isString = token.type === 2 || joined.includes("string")
+  const isRegex = token.type === 3 || joined.includes("regexp") || joined.includes("regex.")
+  const isCode = !isComment && !isString && !isRegex
+  return {
+    isCode,
+    variablesAllowed: isCode && !scopes.some(isNonVariableScope),
+    declaresVariable:
+      isCode &&
+      scopes.some((scope) => scope.includes("variable.parameter") || scope.includes("meta.definition.variable")),
+  }
+}
+
+function splitTokenContent(content) {
+  const parts = []
+  const pattern = /[()[\]{}]|[\p{L}_$][\p{L}\p{N}_$]*/gu
+  let lastIndex = 0
+  for (const match of content.matchAll(pattern)) {
+    if (match.index > lastIndex) {
+      parts.push({ text: content.slice(lastIndex, match.index), kind: "text", start: lastIndex })
+    }
+    const text = match[0]
+    parts.push({ text, kind: /^[()[\]{}]$/.test(text) ? "bracket" : "identifier", start: match.index })
+    lastIndex = match.index + text.length
+  }
+  if (lastIndex < content.length) {
+    parts.push({ text: content.slice(lastIndex), kind: "text", start: lastIndex })
+  }
+  return parts
+}
+
+function bracketColor(character, stack) {
+  if (character === "(" || character === "[" || character === "{") {
+    const color = BRACKET_COLORS[stack.length % BRACKET_COLORS.length]
+    stack.push(character)
+    return color
+  }
+  const opener = character === ")" ? "(" : character === "]" ? "[" : "{"
+  const index = stack.lastIndexOf(opener)
+  if (index < 0) return null
+  stack.length = index
+  return BRACKET_COLORS[index % BRACKET_COLORS.length]
+}
+
+function isArrowParameter(before, after) {
+  const arrowIndex = after.indexOf("->")
+  if (arrowIndex < 0) return false
+  const between = after.slice(0, arrowIndex)
+  if (
+    !/^(?:\s*:\s*[\w<>?.,\[\]\s]+)?(?:\s*,\s*[\w_]+\s*(?::\s*[\w<>?.,\[\]\s]+)?)*\s*$/.test(
+      between,
+    )
+  ) {
+    return false
+  }
+  const braceIndex = before.lastIndexOf("{")
+  const prefix = braceIndex >= 0 ? before.slice(braceIndex + 1) : before
+  return /^(?:\s*[\w_]+\s*(?::\s*[\w<>?.,\[\]\s]+)?\s*,\s*)*\s*$/.test(prefix)
+}
+
+function isLexicalDeclaration(identifier, start, source, language) {
+  const lineStart = source.lastIndexOf("\n", start - 1) + 1
+  const nextNewline = source.indexOf("\n", start + identifier.length)
+  const lineEnd = nextNewline === -1 ? source.length : nextNewline
+  const before = source.slice(lineStart, start)
+  const after = source.slice(start + identifier.length, lineEnd)
+
+  if (DECLARATION_BEFORE_PATTERN.test(before)) return true
+  if (TYPED_DECLARATION_LANGUAGES.has(language) && /^[ \t]*:(?!:)/.test(after)) return true
+  if (
+    TYPED_DECLARATION_LANGUAGES.has(language) &&
+    /\bfor\s*\(?[^)]*$/.test(before) &&
+    /^[ \t]+in\b/.test(after)
+  ) {
+    return true
+  }
+  if (language === "go" && /^[ \t]*:=/.test(after)) return true
+  if (LAMBDA_ARROW_LANGUAGES.has(language) && isArrowParameter(before, after)) return true
+  return false
+}
+
+function variableColor(identifier, start, lineText, variableColors) {
+  if (CODE_KEYWORDS.has(identifier.toLowerCase())) return null
+  if (/^[A-Z]/.test(identifier)) return null
+  if (/^\s*\(/.test(lineText.slice(start + identifier.length))) return null
+  let color = variableColors.get(identifier)
+  if (!color) {
+    color = VARIABLE_COLORS[variableColors.size % VARIABLE_COLORS.length]
+    variableColors.set(identifier, color)
+  }
+  return color
+}
+
+function createRainbowTransformer(language, source) {
+  const bracketStack = []
+  const variableColors = new Map()
+
+  return {
+    name: "rainbow-brackets-variables",
+    tokens(tokens) {
+      return tokens.map((line) => {
+        const lineText = line.map((token) => token.content).join("")
+        let lineOffset = 0
+        const transformed = []
+
+        for (const token of line) {
+          const info = tokenInfo(token)
+          if (!info.isCode) {
+            transformed.push(token)
+            lineOffset += token.content.length
+            continue
+          }
+
+          for (const part of splitTokenContent(token.content)) {
+            const start = lineOffset + part.start
+            let color = null
+            if (part.kind === "bracket") {
+              color = bracketColor(part.text, bracketStack)
+            } else if (part.kind === "identifier" && info.variablesAllowed) {
+              color = variableColor(part.text, start, lineText, variableColors)
+            }
+
+            if (!color) {
+              transformed.push({ ...token, content: part.text })
+              continue
+            }
+            const next = { ...token, content: part.text, color }
+            if (next.htmlStyle) next.htmlStyle = { ...next.htmlStyle, color }
+            if (part.kind === "identifier") {
+              const sourceOffset = token.offset + part.start
+              const declaration =
+                info.declaresVariable || isLexicalDeclaration(part.text, sourceOffset, source, language)
+              next.htmlAttrs = {
+                ...(next.htmlAttrs ?? {}),
+                "data-variable": part.text,
+                ...(declaration ? { "data-declaration": "true" } : {}),
+              }
+            }
+            transformed.push(next)
+          }
+          lineOffset += token.content.length
+        }
+
+        return transformed
+      })
+    },
+  }
+}
+
+export async function renderCodeBlock(source, rawLanguage) {
+  const language = resolveCodeLanguage(rawLanguage)
+  try {
+    const options = {
+      lang: language,
+      theme: CODE_THEME,
+    }
+    if (language !== "text") {
+      options.includeExplanation = true
+      options.transformers = [createRainbowTransformer(language, source)]
+    }
+    const rendered = await codeToHtml(source, options)
+    const inner = rendered.match(/<code>([\s\S]*)<\/code>/)?.[1]
+    if (inner !== undefined) return { language, html: inner }
+  } catch {
+    // Fall back to escaped plain text if a grammar fails to load.
+  }
+  return { language: "text", html: escapeHtml(source) }
+}
+
+async function highlightCodeBlocks(html) {
+  const matches = [...html.matchAll(/<pre><code(?: class="language-([^"]*)")?>([\s\S]*?)<\/code><\/pre>/g)]
+  let result = html
+  for (const match of matches) {
+    const [full, rawLanguage = "", body] = match
+    const { language, html: highlighted } = await renderCodeBlock(decodeHtml(body), rawLanguage)
+    const languageClass = language === "text" ? "" : ` language-${escapeHtml(language)}`
+    const replacement = `<pre><code class="shiki-code${languageClass}">${highlighted}</code></pre>`
+    result = result.replace(full, () => replacement)
+  }
+  return result
+}
+
+function safeUrl(raw) {
+  const url = String(raw ?? "").trim().replace(/^<|>$/g, "")
+  if (!url) return null
+  if (/^(?:javascript|vbscript|data):/i.test(url)) return null
+  return url
+}
+
+export function renderInline(input) {
+  const stash = []
+  const put = (html) => {
+    const token = `\uE000${stash.length}\uE001`
+    stash.push(html)
+    return token
+  }
+
+  let text = String(input ?? "")
+
+  text = text.replace(/(`+)([^`\n]*?)\1/g, (_, _ticks, code) => {
+    let inner = code
+    if (inner.length > 1 && inner.startsWith(" ") && inner.endsWith(" ")) inner = inner.slice(1, -1)
+    return put(`<code>${escapeHtml(inner)}</code>`)
+  })
+
+  text = text.replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/g, (_, alt, url) => {
+    const safe = safeUrl(url)
+    if (!safe) return put(escapeHtml(alt))
+    return put(`<img src="${escapeHtml(safe)}" alt="${escapeHtml(alt)}" loading="lazy">`)
+  })
+
+  text = text.replace(/\[([^\]]+)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/g, (_, label, url, title) => {
+    const safe = safeUrl(url)
+    const labelHtml = renderInline(label)
+    if (!safe) return put(labelHtml)
+    const external = /^https?:\/\//i.test(safe) ? ' target="_blank" rel="noopener noreferrer"' : ""
+    const titleAttr = title ? ` title="${escapeHtml(title)}"` : ""
+    return put(`<a href="${escapeHtml(safe)}"${titleAttr}${external}>${labelHtml}</a>`)
+  })
+
+  text = text.replace(/<((?:https?:\/\/|mailto:)[^>\s]+)>/g, (_, url) => {
+    const safe = safeUrl(url)
+    if (!safe) return put(escapeHtml(`<${url}>`))
+    const label = url.replace(/^mailto:/, "")
+    const external = /^https?:\/\//i.test(safe) ? ' target="_blank" rel="noopener noreferrer"' : ""
+    return put(`<a href="${escapeHtml(safe)}"${external}>${escapeHtml(label)}</a>`)
+  })
+
+  text = text.replace(/(^|[\s(])((?:https?:\/\/)[^\s<>"']*[^\s<>"'.,:;?!)\]])/g, (_, lead, url) => {
+    const safe = safeUrl(url)
+    if (!safe) return `${lead}${put(escapeHtml(url))}`
+    return `${lead}${put(`<a href="${escapeHtml(safe)}" target="_blank" rel="noopener noreferrer">${escapeHtml(url)}</a>`)}`
+  })
+
+  text = escapeHtml(text)
+
+  text = text.replace(/\*\*\*(?=\S)([\s\S]*?\S)\*\*\*/g, "<strong><em>$1</em></strong>")
+  text = text.replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, "<strong>$1</strong>")
+  text = text.replace(/\*(?=\S)([^*\n]*?\S)\*/g, "<em>$1</em>")
+  text = text.replace(/___(?=\S)([\s\S]*?\S)___/g, "<strong><em>$1</em></strong>")
+  text = text.replace(/__(?=\S)([\s\S]*?\S)__/g, "<strong>$1</strong>")
+  text = text.replace(/(^|[^\w])_(?=\S)([^_\n]*?\S)_(?!\w)/g, "$1<em>$2</em>")
+  text = text.replace(/~~(?=\S)([\s\S]*?\S)~~/g, "<del>$1</del>")
+  text = text.replace(/\n/g, "<br>\n")
+
+  let result = text
+  for (let guard = 0; guard < 5 && result.includes("\uE000"); guard++) {
+    result = result.replace(/\uE000(\d+)\uE001/g, (_, index) => stash[Number(index)] ?? "")
+  }
+  return result
+}
+
+function leadingSpaces(line) {
+  let count = 0
+  for (const ch of line) {
+    if (ch === " ") count++
+    else if (ch === "\t") count += 4 - (count % 4)
+    else break
+  }
+  return count
+}
+
+function splitTableRow(line) {
+  let text = line.trim()
+  if (text.startsWith("|")) text = text.slice(1)
+  if (text.endsWith("|") && !text.endsWith("\\|")) text = text.slice(0, -1)
+  return text.split(/(?<!\\)\|/).map((cell) => cell.trim().replace(/\\\|/g, "|"))
+}
+
+function isTableDelimiter(line) {
+  const trimmed = line.trim()
+  if (!trimmed.includes("|")) return false
+  const cells = splitTableRow(trimmed)
+  return cells.length > 0 && cells.every((cell) => /^:?-{1,}:?$/.test(cell.trim()))
+}
+
+function isHr(line) {
+  return /^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/.test(line)
+}
+
+function isHeading(line) {
+  return /^\s{0,3}#{1,6}(?:\s+|$)/.test(line)
+}
+
+function isFence(line) {
+  return /^\s{0,3}(`{3,}|~{3,})/.test(line)
+}
+
+function isBlockquote(line) {
+  return /^\s{0,3}>/.test(line)
+}
+
+function isListItem(line) {
+  return /^\s*([-*+]|\d+[.)])\s+/.test(line)
+}
+
+function isTableStart(lines, index) {
+  return lines[index].includes("|") && index + 1 < lines.length && isTableDelimiter(lines[index + 1])
+}
+
+function isBlockStart(lines, index) {
+  const line = lines[index]
+  if (!line.trim()) return true
+  return (
+    isFence(line) ||
+    isHeading(line) ||
+    isHr(line) ||
+    isBlockquote(line) ||
+    isListItem(line) ||
+    isTableStart(lines, index)
+  )
+}
+
+function parseList(lines, start, baseIndent) {
+  const firstMatch = lines[start].match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/)
+  const ordered = firstMatch ? /\d/.test(firstMatch[2]) : false
+  const tag = ordered ? "ol" : "ul"
+  let html = `<${tag}>`
+  let index = start
+
+  while (index < lines.length) {
+    const line = lines[index]
+    if (!line.trim()) {
+      let next = index + 1
+      while (next < lines.length && !lines[next].trim()) next++
+      const nextMatch = next < lines.length ? lines[next].match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/) : null
+      if (nextMatch && leadingSpaces(nextMatch[1]) === baseIndent) {
+        index = next
+        continue
+      }
+      break
+    }
+
+    const match = line.match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/)
+    if (!match) break
+    const indent = leadingSpaces(match[1])
+    if (indent !== baseIndent) break
+    if (/\d/.test(match[2]) !== ordered) break
+
+    let itemSource = match[3]
+    index++
+    const extra = []
+
+    while (index < lines.length) {
+      if (!lines[index].trim()) {
+        let next = index + 1
+        while (next < lines.length && !lines[next].trim()) next++
+        if (next < lines.length && leadingSpaces(lines[next]) > baseIndent) {
+          extra.push("")
+          index = next
+          continue
+        }
+        break
+      }
+
+      const sub = lines[index].match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/)
+      const lineIndent = leadingSpaces(lines[index])
+      if (lineIndent > baseIndent) {
+        if (sub && leadingSpaces(sub[1]) > baseIndent) {
+          const nested = parseList(lines, index, leadingSpaces(sub[1]))
+          extra.push(nested.html)
+          index = nested.next
+          continue
+        }
+        extra.push(lines[index].trim())
+        index++
+        continue
+      }
+
+      if (sub && leadingSpaces(sub[1]) === baseIndent) break
+      if (!isBlockStart(lines, index)) {
+        extra.push(lines[index].trim())
+        index++
+        continue
+      }
+      break
+    }
+
+    let checkbox = ""
+    const task = itemSource.match(/^\[([ xX])\]\s+(.*)$/)
+    if (task) {
+      checkbox = `<input type="checkbox" disabled${task[1].toLowerCase() === "x" ? " checked" : ""}> `
+      itemSource = task[2]
+    }
+
+    let itemHtml = checkbox + renderInline(itemSource)
+    for (const part of extra) {
+      if (!part) continue
+      if (part.startsWith("<ul") || part.startsWith("<ol")) itemHtml += part
+      else itemHtml += ` ${renderInline(part)}`
+    }
+    html += `<li>${itemHtml}</li>`
+  }
+
+  html += `</${tag}>`
+  return { html, next: index }
+}
+
+function renderTable(lines, start) {
+  const header = splitTableRow(lines[start])
+  const delimiter = splitTableRow(lines[start + 1])
+  const aligns = delimiter.map((cell) => {
+    const trimmed = cell.trim()
+    const left = trimmed.startsWith(":")
+    const right = trimmed.endsWith(":")
+    if (left && right) return "center"
+    if (left) return "left"
+    if (right) return "right"
+    return ""
+  })
+  const cellStyle = (column) => (aligns[column] ? ` style="text-align:${aligns[column]}"` : "")
+
+  let html = "<table><thead><tr>"
+  header.forEach((cell, column) => {
+    html += `<th${cellStyle(column)}>${renderInline(cell)}</th>`
+  })
+  html += "</tr></thead><tbody>"
+
+  let index = start + 2
+  while (index < lines.length && lines[index].trim() && lines[index].includes("|")) {
+    const cells = splitTableRow(lines[index])
+    html += "<tr>"
+    for (let column = 0; column < header.length; column++) {
+      html += `<td${cellStyle(column)}>${renderInline(cells[column] ?? "")}</td>`
+    }
+    html += "</tr>"
+    index++
+  }
+  html += "</tbody></table>"
+  return { html, next: index }
+}
+
+export function renderMarkdown(markdown) {
+  const lines = String(markdown ?? "")
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+  const blocks = []
+  let index = 0
+
+  while (index < lines.length) {
+    const line = lines[index]
+
+    if (!line.trim()) {
+      index++
+      continue
+    }
+
+    const fence = line.match(/^\s{0,3}(`{3,}|~{3,})(.*)$/)
+    if (fence) {
+      const marker = fence[1]
+      const char = marker[0]
+      const info = fence[2].trim()
+      const language = sanitizeLanguage(info.split(/\s+/)[0])
+      const code = []
+      index++
+      while (index < lines.length) {
+        const close = lines[index].match(/^\s{0,3}(`{3,}|~{3,})\s*$/)
+        if (close && close[1][0] === char && close[1].length >= marker.length) {
+          index++
+          break
+        }
+        code.push(lines[index])
+        index++
+      }
+      const className = language ? ` class="language-${escapeHtml(language)}"` : ""
+      blocks.push(`<pre><code${className}>${escapeHtml(code.join("\n"))}</code></pre>`)
+      continue
+    }
+
+    if (isHeading(line)) {
+      const match = line.match(/^\s{0,3}(#{1,6})(?:\s+|$)(.*)$/)
+      const level = match[1].length
+      const content = match[2].replace(/\s+#+\s*$/, "").trim()
+      blocks.push(`<h${level}>${renderInline(content)}</h${level}>`)
+      index++
+      continue
+    }
+
+    if (isHr(line)) {
+      blocks.push("<hr>")
+      index++
+      continue
+    }
+
+    if (isBlockquote(line)) {
+      const inner = []
+      while (index < lines.length) {
+        const match = lines[index].match(/^\s{0,3}>\s?(.*)$/)
+        if (match) {
+          inner.push(match[1])
+          index++
+          continue
+        }
+        if (!lines[index].trim() && index + 1 < lines.length && isBlockquote(lines[index + 1])) {
+          inner.push("")
+          index++
+          continue
+        }
+        break
+      }
+      blocks.push(`<blockquote>${renderMarkdown(inner.join("\n"))}</blockquote>`)
+      continue
+    }
+
+    if (isTableStart(lines, index)) {
+      const table = renderTable(lines, index)
+      blocks.push(table.html)
+      index = table.next
+      continue
+    }
+
+    if (isListItem(line)) {
+      const indent = leadingSpaces(line.match(/^(\s*)/)[1])
+      const list = parseList(lines, index, indent)
+      blocks.push(list.html)
+      index = list.next
+      continue
+    }
+
+    const paragraph = []
+    while (index < lines.length && lines[index].trim() && !isBlockStart(lines, index)) {
+      paragraph.push(lines[index])
+      index++
+    }
+    if (paragraph.length === 0) {
+      paragraph.push(lines[index])
+      index++
+    }
+    const rendered = paragraph
+      .map((part, lineIndex) => {
+        const hardBreak = / {2,}$/.test(part) || /\\$/.test(part)
+        let content = part.trim()
+        if (content.endsWith("\\")) content = content.slice(0, -1).trimEnd()
+        return renderInline(content) + (hardBreak && lineIndex < paragraph.length - 1 ? "<br>" : "")
+      })
+      .join("\n")
+    blocks.push(`<p>${rendered}</p>`)
+  }
+
+  return blocks.join("\n")
+}
+
+const PAGE_STYLE = `
+:root {
+  color-scheme: dark;
+  --bg: #0d1117;
+  --panel: #161b22;
+  --border: #30363d;
+  --text: #e6edf3;
+  --soft: #c9d1d9;
+  --muted: #9da7b3;
+  --accent: #6cb6ff;
+  --code-bg: #161b22;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: "Noto Naskh Arabic", "Noto Sans Arabic", "Segoe UI", Tahoma, Arial, sans-serif;
+  font-size: 17px;
+  line-height: 1.95;
+  -webkit-font-smoothing: antialiased;
+}
+main { max-width: 900px; margin: 0 auto; padding: 48px 24px 96px; }
+article > :first-child { margin-top: 0; }
+h1, h2, h3, h4, h5, h6 {
+  color: #f0f6fc;
+  line-height: 1.5;
+  font-weight: 700;
+  margin: 1.7em 0 0.7em;
+}
+h1 { font-size: 1.9em; border-bottom: 1px solid var(--border); padding-bottom: 0.35em; }
+h2 { font-size: 1.5em; border-bottom: 1px solid var(--border); padding-bottom: 0.3em; }
+h3 { font-size: 1.25em; }
+h4 { font-size: 1.1em; }
+h5, h6 { font-size: 1em; }
+p { margin: 0 0 1.15em; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+strong { color: #f0f6fc; font-weight: 700; }
+del { color: var(--muted); }
+code {
+  direction: ltr;
+  unicode-bidi: isolate;
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  background: rgba(110, 118, 129, 0.22);
+  border-radius: 6px;
+  padding: 0.15em 0.4em;
+  font-size: 0.88em;
+}
+pre {
+  direction: ltr;
+  text-align: left;
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 16px 18px;
+  overflow: auto;
+  line-height: 1.55;
+  margin: 1.25em 0;
+}
+pre code {
+  background: none;
+  border-radius: 0;
+  padding: 0;
+  font-size: 0.88em;
+  white-space: pre;
+  unicode-bidi: normal;
+}
+pre code.shiki-code { color: #f0f6fc; }
+pre code.shiki-code .line { display: inline; }
+pre code [data-variable] {
+  cursor: pointer;
+  border-radius: 3px;
+  transition: background-color 120ms ease, box-shadow 120ms ease;
+}
+pre code [data-variable]:hover { background-color: rgba(121, 192, 255, 0.14); }
+pre code [data-variable].var-selected {
+  background-color: rgba(121, 192, 255, 0.24);
+  box-shadow: 0 0 0 1px rgba(121, 192, 255, 0.45);
+}
+pre code [data-declaration="true"].var-selected {
+  background-color: rgba(242, 204, 96, 0.34);
+  box-shadow: 0 0 0 1px rgba(242, 204, 96, 0.75);
+}
+blockquote {
+  margin: 1.25em 0;
+  padding: 0.55em 1.1em;
+  border-inline-start: 4px solid var(--border);
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.025);
+  border-radius: 8px;
+}
+blockquote > :first-child { margin-top: 0; }
+blockquote > :last-child { margin-bottom: 0; }
+ul, ol { margin: 0.4em 0 1.15em; padding-inline-start: 1.6em; }
+li { margin: 0.35em 0; }
+li > ul, li > ol { margin: 0.35em 0; }
+li > p { margin: 0.4em 0; }
+input[type="checkbox"] { accent-color: var(--accent); margin-inline-end: 0.45em; }
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1.25em 0;
+  display: block;
+  overflow-x: auto;
+}
+th, td {
+  border: 1px solid var(--border);
+  padding: 8px 12px;
+  text-align: start;
+  vertical-align: top;
+}
+th { background: var(--panel); color: #f0f6fc; font-weight: 700; }
+tr:nth-child(even) td { background: rgba(255, 255, 255, 0.018); }
+hr { border: 0; border-top: 1px solid var(--border); margin: 2em 0; }
+img { max-width: 100%; height: auto; border-radius: 8px; }
+::selection { background: #264f78; }
+`
+
+const VARIABLE_HIGHLIGHT_SCRIPT = `<script>
+(() => {
+  const clearSelection = () => {
+    document.querySelectorAll("code [data-variable].var-selected").forEach((element) => {
+      element.classList.remove("var-selected")
+    })
+  }
+
+  document.addEventListener("click", (event) => {
+    if (window.getSelection && window.getSelection().toString()) return
+    const target = event.target instanceof Element ? event.target.closest("code [data-variable]") : null
+    if (!target) {
+      clearSelection()
+      return
+    }
+    const block = target.closest("pre")
+    const name = target.dataset.variable
+    const wasSelected = target.classList.contains("var-selected")
+    clearSelection()
+    if (wasSelected || !block || !name) return
+    block.querySelectorAll("[data-variable]").forEach((element) => {
+      if (element.dataset.variable === name) element.classList.add("var-selected")
+    })
+  })
+})()
+</script>
+`
+
+export async function buildHtml(markdown) {
+  const content = await highlightCodeBlocks(renderMarkdown(markdown))
+  return `<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>الترجمة العربية</title>
+<style>${PAGE_STYLE}</style>
+</head>
+<body>
+<main>
+<article class="markdown">
+${content}
+</article>
+</main>
+${VARIABLE_HIGHLIGHT_SCRIPT}
+</body>
+</html>
+`
+}
+
+export function extractLastAssistantMarkdown(messages) {
+  if (!Array.isArray(messages)) return ""
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index]
+    if (!message) continue
+    const type = message.type ?? message.info?.role ?? message.info?.type
+    if (type !== "assistant") continue
+    const content = message.content ?? message.parts ?? []
+    if (!Array.isArray(content)) continue
+    const text = content
+      .filter((part) => part && (part.type === "text" || part.type === "output_text"))
+      .map((part) => (typeof part.text === "string" ? part.text : typeof part.content === "string" ? part.content : ""))
+      .filter((part) => part.trim().length > 0)
+      .join("\n\n")
+      .trim()
+    if (text) return text
+  }
+  return ""
+}
+
+export function cleanTranslatedMarkdown(text) {
+  let result = String(text ?? "").trim()
+  const wrapped = result.match(/^(`{3,}|~{3,})[ \t]*(?:markdown|md)[ \t]*\n([\s\S]*?)\n\1[ \t]*$/i)
+  if (wrapped) result = wrapped[2].trim()
+  return result
+}
+
+export const TRANSLATION_MODEL = {
+  providerID: "opencode-go",
+  id: "deepseek-v4.1-flash",
+}
+
+export async function translateToArabic(client, markdown) {
+  const prompt = TRANSLATION_PROMPT.replace("__SOURCE__", () => markdown)
+  const response = await client.experimental.generate.text({
+    model: { ...TRANSLATION_MODEL },
+    prompt,
+  })
+  const translated = cleanTranslatedMarkdown(response?.text ?? response?.data?.text ?? response)
+  if (!translated) throw new Error("Translation returned an empty response")
+  return translated
+}
+
+export async function writeHtmlFile(html) {
+  const directory = join(tmpdir(), "opencode")
+  await mkdir(directory, { recursive: true })
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-")
+  const file = join(directory, `tm-ar-${stamp}.html`)
+  await writeFile(file, html, "utf8")
+  return file
+}
+
+export function openInBrowser(file) {
+  if (process.platform === "darwin") {
+    const child = spawn("open", [file], { detached: true, stdio: "ignore" })
+    child.on("error", (error) => console.error("[tm] failed to open browser:", error))
+    child.unref()
+    return
+  }
+  if (process.platform === "win32") {
+    const child = spawn("cmd", ["/c", "start", "", file], { detached: true, stdio: "ignore" })
+    child.on("error", (error) => console.error("[tm] failed to open browser:", error))
+    child.unref()
+    return
+  }
+  const child = spawn("xdg-open", [file], { detached: true, stdio: "ignore" })
+  child.on("error", (error) => console.error("[tm] failed to open browser:", error))
+  child.unref()
+}
+
