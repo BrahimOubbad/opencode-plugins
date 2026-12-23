@@ -7,6 +7,7 @@ page with syntax-highlighted code.
 ## Features
 
 - `/tr` translates the last assistant reply to Arabic, caches the translation, and appends it to local reply history.
+- `/tr path/to/file.md` (for example `/tr AGENTS.md`) translates a Markdown file relative to the current project directory or by absolute/quoted path; `/tr --force file.md` forces re-translation.
 - `/tr @skill-name` translates an installed skill folder (for example `/tr @jetpack-compose-performance`) into a multi-page Arabic HTML viewer.
 - A single browser translation center lists all translated skills and reply history in one page; selecting an item shows it in the main pane.
 - Each translation has a **الترجمة / الأصل** toggle in the toolbar to preview either the translated page or the original Markdown source.
@@ -79,6 +80,21 @@ fresh translation:
 
 Aliases `/tm` and `/ar` do the same thing.
 
+### Translate a Markdown file
+
+Pass a `.md` file path:
+
+```text
+/tr AGENTS.md
+/tr docs/Guide.md
+/tr "/path/with spaces/Notes.md"
+```
+
+Relative paths resolve against the current OpenCode location/project directory (and fall back to
+the process working directory). The file is translated through the same preview, cache, archive,
+and dashboard flow as replies and appears under **الملفات** / **الملفات المترجمة** in the dashboard.
+Use `/tr --force AGENTS.md` to re-translate it.
+
 ### Translate a skill folder
 
 Pass a skill ID with `@`:
@@ -110,7 +126,7 @@ or:
 
 - IDE-style workspace with a top bar, **All / Skills / Reply history** tabs, search, grouped history
   by date, and breadcrumbs over the content pane.
-- Sidebar with **all translated skills** and **reply translation history** using translated previews.
+- Sidebar with **all translated skills**, **translated Markdown files**, and **reply translation history** using translated previews.
 - Main pane displays the selected skill viewer or translated reply page. Both include a **نسخ Markdown** copy-icon button that copies the current page's Markdown.
 - Toolbar **الترجمة / الأصل** switch previews either the translated page or the original archived
   Markdown source. If an older archive has no saved source, the original button is disabled.
@@ -158,6 +174,23 @@ model match. `history.json` keeps up to 50 recent translations with a short sour
 hash, model, and first/last-opened timestamps. If a cached translation's code block no longer matches
 the source, the reply is translated again. Override the archive root with
 `OPENCODE_TR_REPLY_ARCHIVE_ROOT` if needed.
+
+## Markdown file archive
+
+Translated Markdown files are stored under:
+
+```text
+~/.local/share/opencode/tr-files/
+├── history.json
+└── <source-hash>/
+    ├── meta.json
+    ├── translation.md
+    └── source.md
+```
+
+History is deduplicated by source path so editing a file replaces its history entry while keeping
+the old content-hash cache directory. Override the archive root with
+`OPENCODE_TR_FILE_ARCHIVE_ROOT` if needed.
 
 ## Skill archive
 

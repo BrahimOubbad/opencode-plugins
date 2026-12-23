@@ -9,8 +9,32 @@ import {
 } from "./skill.js"
 import { translateReplyWithCache } from "./reply.js"
 import { startDashboardServer } from "./dashboard.js"
+import { translateMarkdownFileWithCache } from "./file.js"
 
 const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+
+function baseDirectories(context) {
+  const directories = []
+  try {
+    const location =
+      context.location ??
+      (typeof context.data?.location?.default === "function" ? context.data.location.default() : null)
+    for (const candidate of [location?.directory, location?.path]) {
+      if (typeof candidate === "string" && candidate) directories.push(candidate)
+    }
+  } catch {
+    // Fall back to process.cwd().
+  }
+  try {
+    const current = context.ui.router.current()
+    const routeDirectory = current?.params?.directory ?? current?.params?.cwd
+    if (typeof routeDirectory === "string" && routeDirectory) directories.push(routeDirectory)
+  } catch {
+    // Router may not be ready; ignore.
+  }
+  directories.push(process.cwd())
+  return [...new Set(directories)]
+}
 
 function formatSkillProgress(progress) {
   const base = `/tr @${progress.skillId} ${progress.fileIndex}/${progress.fileCount}`
@@ -112,9 +136,81 @@ export default {
             }
 
             setActive((count) => count + 1)
-            setStatus(command.mode === "skill" ? `/tr @${command.skillId}` : "/tr")
+            const initialFileLabel =
+              command.mode === "file"
+                ? command.filePath.split(/[\\/]/).pop() || command.filePath
+                : ""
+            setStatus(
+              command.mode === "skill"
+                ? `/tr @${command.skillId}`
+                : command.mode === "file"
+                  ? `/tr ${initialFileLabel}`
+                  : "/tr",
+            )
             let dashboard = null
             try {
+              if (command.mode === "file") {
+                const label = initialFileLabel
+                dashboard = await getDashboard()
+                const previewEnabled = dashboard.settings.previewBeforeTranslate !== false
+                if (dashboard.clientCount === 0) openInBrowser(dashboard.url)
+                let jobStarted = false
+                const startJob = () => {
+                  if (jobStarted) return
+                  jobStarted = true
+                  dashboard.begin({
+                    kind: "file",
+                    id: null,
+                    title: `/tr ${label}`,
+                    message: "جاري ترجمة الملف…",
+                  })
+                }
+
+                const result = await translateMarkdownFileWithCache({
+                  filePath: command.filePath,
+                  baseDirs: baseDirectories(context),
+                  client: context.client,
+                  force: command.force,
+                  confirmPreview: previewEnabled
+                    ? async (preview) => {
+                        setStatus(`/tr ${preview.fileName} preview`)
+                        const confirmed = await dashboard.requestPreview({
+                          kind: "file",
+                          id: null,
+                          title: `/tr ${preview.fileName}`,
+                          subtitle: `${preview.filePath} · ${preview.lines} سطر · ${preview.chars} حرف`,
+                          source: preview.source,
+                        })
+                        setStatus(`/tr ${preview.fileName}`)
+                        return confirmed
+                      }
+                    : undefined,
+                  onProgress: (progress) => {
+                    if (progress.phase === "cached") {
+                      setStatus("/tr cached")
+                    } else {
+                      startJob()
+                      setStatus(`/tr ${label}`)
+                      dashboard.update({ message: "جاري ترجمة الملف…", progress: null })
+                    }
+                  },
+                })
+                if (result.cancelled) {
+                  context.ui.toast.show({ message: "تم إلغاء الترجمة", variant: "info", duration: 2000 })
+                  return
+                }
+                dashboard.finish({ kind: "file", id: result.sourceHash })
+                if (result.cached && !command.force) {
+                  context.ui.toast.show({
+                    title: "/tr cached",
+                    message: "Opened archived translation for this file",
+                    variant: "info",
+                    duration: 3000,
+                  })
+                }
+                return
+              }
+
               if (command.mode === "skill") {
                 const { skillId } = command
                 dashboard = await getDashboard()

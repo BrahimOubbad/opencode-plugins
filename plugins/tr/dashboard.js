@@ -1,7 +1,7 @@
 import { createServer } from "node:http"
 import { readFile, readdir, stat } from "node:fs/promises"
 import { homedir } from "node:os"
-import { join, resolve } from "node:path"
+import { join, resolve, basename } from "node:path"
 import {
   buildHtml,
   CHECK_ICON_SVG,
@@ -17,11 +17,12 @@ import {
   resolveSkillDirectory,
 } from "./skill.js"
 import { defaultReplyArchiveRoot } from "./reply.js"
+import { defaultFileArchiveRoot } from "./file.js"
 
 const SKILL_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const SOURCE_HASH_PATTERN = /^[a-f0-9]{64}$/
 const THEMES = new Set(["dark", "light", "system"])
-const TABS = new Set(["all", "skills", "replies"])
+const TABS = new Set(["all", "skills", "files", "replies"])
 const DEFAULT_SETTINGS = Object.freeze({
   theme: "dark",
   defaultTab: "all",
@@ -451,6 +452,7 @@ button, input, select { font: inherit; }
     <nav class="tabs" aria-label="تصفية المحتوى">
       <button class="tab active" data-tab="all" type="button">الكل</button>
       <button class="tab" data-tab="skills" type="button">المهارات</button>
+      <button class="tab" data-tab="files" type="button">الملفات</button>
       <button class="tab" data-tab="replies" type="button">سجل الردود</button>
     </nav>
     <div class="top-actions">
@@ -464,6 +466,10 @@ button, input, select { font: inherit; }
       <div class="side-group" id="skills-group">
         <div class="section-title"><span>المهارات المترجمة</span><span class="count" id="skills-count">0</span></div>
         <div id="skills-list"></div>
+      </div>
+      <div class="side-group" id="files-group">
+        <div class="section-title"><span>الملفات المترجمة</span><span class="count" id="files-count">0</span></div>
+        <div id="files-list"></div>
       </div>
       <div class="side-group" id="replies-group">
         <div class="section-title"><span>سجل الردود</span><span class="count" id="replies-count">0</span></div>
@@ -543,6 +549,7 @@ button, input, select { font: inherit; }
       <div class="segment" id="tab-options">
         <button type="button" data-tab-value="all">الكل</button>
         <button type="button" data-tab-value="skills">المهارات</button>
+        <button type="button" data-tab-value="files">الملفات</button>
         <button type="button" data-tab-value="replies">سجل الردود</button>
       </div>
       <p class="setting-help">التصنيف الذي يظهر عند فتح لوحة التحكم.</p>
@@ -579,10 +586,13 @@ button, input, select { font: inherit; }
 (() => {
   const DEFAULT_SETTINGS = { theme: "dark", defaultTab: "all", autoSelectLatest: true, previewBeforeTranslate: true };
   const skillsGroup = document.getElementById("skills-group");
+  const filesGroup = document.getElementById("files-group");
   const repliesGroup = document.getElementById("replies-group");
   const skillsList = document.getElementById("skills-list");
+  const filesList = document.getElementById("files-list");
   const repliesList = document.getElementById("replies-list");
   const skillsCount = document.getElementById("skills-count");
+  const filesCount = document.getElementById("files-count");
   const repliesCount = document.getElementById("replies-count");
   const searchInput = document.getElementById("search-input");
   const tabs = Array.from(document.querySelectorAll(".tab"));
@@ -617,7 +627,7 @@ button, input, select { font: inherit; }
   const autoSelect = document.getElementById("auto-select");
   const previewToggle = document.getElementById("preview-toggle");
 
-  const state = { skills: [], replies: [], active: null, completed: null, preview: null, settings: { ...DEFAULT_SETTINGS } };
+  const state = { skills: [], files: [], replies: [], active: null, completed: null, preview: null, settings: { ...DEFAULT_SETTINGS } };
   let settings = { ...DEFAULT_SETTINGS };
   let currentTab = DEFAULT_SETTINGS.defaultTab;
   let searchQuery = "";
@@ -669,11 +679,13 @@ button, input, select { font: inherit; }
 
   const has = (kind, id) => {
     if (kind === "skill") return state.skills.some((skill) => skill.id === id);
+    if (kind === "file") return state.files.some((file) => file.sourceHash === id);
     return state.replies.some((reply) => reply.sourceHash === id);
   };
 
   const hasOriginal = (kind, id) => {
     if (kind === "skill") return state.skills.some((skill) => skill.id === id && skill.hasOriginal);
+    if (kind === "file") return state.files.some((file) => file.sourceHash === id && file.hasOriginal);
     return state.replies.some((reply) => reply.sourceHash === id && reply.hasOriginal);
   };
 
@@ -723,9 +735,11 @@ button, input, select { font: inherit; }
 
   const renderLists = () => {
     renderTabs();
-    const showSkills = currentTab !== "replies";
-    const showReplies = currentTab !== "skills";
+    const showSkills = currentTab === "all" || currentTab === "skills";
+    const showFiles = currentTab === "all" || currentTab === "files";
+    const showReplies = currentTab === "all" || currentTab === "replies";
     skillsGroup.hidden = !showSkills;
+    filesGroup.hidden = !showFiles;
     repliesGroup.hidden = !showReplies;
 
     const visibleSkills = state.skills.filter((skill) => matchesSearch(skill.id));
@@ -741,6 +755,22 @@ button, input, select { font: inherit; }
         const active = Boolean(selected && selected.kind === "skill" && selected.id === skill.id);
         const meta = (skill.fileCount || 0) + " ملف" + (skill.updatedAt ? " · " + formatDate(skill.updatedAt) : "");
         skillsList.append(makeSideItem("⚡", "@" + skill.id, meta, active, () => select("skill", skill.id), false));
+      }
+    }
+
+    const visibleFiles = state.files.filter((file) => matchesSearch((file.name || "") + " " + (file.path || "")));
+    filesCount.textContent = String(visibleFiles.length);
+    filesList.replaceChildren();
+    if (visibleFiles.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "empty-list";
+      empty.textContent = state.files.length === 0 ? "لا توجد ملفات مترجمة بعد" : "لا توجد نتائج مطابقة";
+      filesList.append(empty);
+    } else {
+      for (const file of visibleFiles) {
+        const active = Boolean(selected && selected.kind === "file" && selected.id === file.sourceHash);
+        const meta = (file.path || "") + (file.lastOpenedAt || file.translatedAt ? " · " + formatDate(file.lastOpenedAt || file.translatedAt) : "");
+        filesList.append(makeSideItem("📄", file.name || file.sourceHash.slice(0, 12), meta, active, () => select("file", file.sourceHash), false));
       }
     }
 
@@ -807,7 +837,10 @@ button, input, select { font: inherit; }
     emptyState.hidden = true;
     openFull.disabled = false;
     if (kind === "skill") crumb.textContent = "@" + id;
-    else {
+    else if (kind === "file") {
+      const file = state.files.find((item) => item.sourceHash === id);
+      crumb.textContent = "ملف · " + (file && (file.path || file.name) ? file.path || file.name : id.slice(0, 12));
+    } else {
       const reply = state.replies.find((item) => item.sourceHash === id);
       crumb.textContent = "سجل الردود · " + (reply && reply.preview ? reply.preview.slice(0, 58) : id.slice(0, 12));
     }
@@ -991,6 +1024,10 @@ button, input, select { font: inherit; }
       const time = Date.parse(skill.updatedAt || "") || 0;
       if (!best || time > best.time) best = { time, kind: "skill", id: skill.id };
     }
+    for (const file of state.files) {
+      const time = Date.parse(file.lastOpenedAt || file.translatedAt || "") || 0;
+      if (!best || time > best.time) best = { time, kind: "file", id: file.sourceHash };
+    }
     for (const reply of state.replies) {
       const time = Date.parse(reply.lastOpenedAt || reply.translatedAt || "") || 0;
       if (!best || time > best.time) best = { time, kind: "reply", id: reply.sourceHash };
@@ -999,7 +1036,7 @@ button, input, select { font: inherit; }
   };
 
   const hashSelection = () => {
-    const match = window.location.hash.match(/^#(skill|reply)=(.+)$/);
+    const match = window.location.hash.match(/^#(skill|reply|file)=(.+)$/);
     if (!match) return null;
     try {
       return { kind: match[1], id: decodeURIComponent(match[2]) };
@@ -1010,6 +1047,7 @@ button, input, select { font: inherit; }
 
   const applyState = (next) => {
     state.skills = Array.isArray(next.skills) ? next.skills : [];
+    state.files = Array.isArray(next.files) ? next.files : [];
     state.replies = Array.isArray(next.replies) ? next.replies : [];
     state.active = next.active || null;
     state.completed = next.completed || null;
@@ -1191,6 +1229,7 @@ export class TrDashboard {
   constructor(options = {}) {
     this.skillsRoot = resolve(options.skillsRoot ?? options.skillArchiveRoot ?? defaultArchiveRoot())
     this.repliesRoot = resolve(options.repliesRoot ?? options.replyArchiveRoot ?? defaultReplyArchiveRoot())
+    this.filesRoot = resolve(options.filesRoot ?? options.fileArchiveRoot ?? defaultFileArchiveRoot())
     this.settingsFile = resolve(
       options.settingsFile ??
         process.env.OPENCODE_TR_DASHBOARD_SETTINGS ??
@@ -1205,6 +1244,8 @@ export class TrDashboard {
     this.server = null
     this.url = null
     this.replyHtmlCache = new Map()
+    this.fileHtmlCache = new Map()
+    this.originalFileHtmlCache = new Map()
     this.originalSkillCache = new Map()
     this.originalReplyCache = new Map()
     this.previewHtmlCache = new Map()
@@ -1324,6 +1365,10 @@ export class TrDashboard {
   finish(result) {
     this.active = null
     if (result?.kind === "reply" && result.id) this.replyHtmlCache.delete(result.id)
+    if (result?.kind === "file" && result.id) {
+      this.fileHtmlCache.delete(result.id)
+      this.originalFileHtmlCache.delete(result.id)
+    }
     this.completed = {
       ...result,
       at: new Date().toISOString(),
@@ -1514,8 +1559,60 @@ export class TrDashboard {
     return replies
   }
 
+  async listFiles() {
+    let history
+    try {
+      history = JSON.parse(await readFile(join(this.filesRoot, "history.json"), "utf8"))
+    } catch {
+      return []
+    }
+    const entries = Array.isArray(history?.entries) ? history.entries : []
+    const files = []
+    for (const entry of entries) {
+      if (!entry || !SOURCE_HASH_PATTERN.test(entry.sourceHash || "")) continue
+      let translatedMarkdown
+      try {
+        const info = await stat(join(this.filesRoot, entry.sourceHash, "translation.md"))
+        if (!info.isFile()) continue
+      } catch {
+        continue
+      }
+      let preview = typeof entry.preview === "string" ? entry.preview : ""
+      if (!/[\u0600-\u06FF]/.test(preview)) {
+        try {
+          translatedMarkdown = await readFile(join(this.filesRoot, entry.sourceHash, "translation.md"), "utf8")
+          preview = previewOf(translatedMarkdown)
+        } catch {
+          // Keep the stored preview if the archived translation cannot be read.
+        }
+      }
+      let hasOriginal = false
+      try {
+        const sourceInfo = await stat(join(this.filesRoot, entry.sourceHash, "source.md"))
+        hasOriginal = sourceInfo.isFile()
+      } catch {
+        hasOriginal = false
+      }
+      const sourcePath = typeof entry.sourcePath === "string" ? entry.sourcePath : ""
+      files.push({
+        sourceHash: entry.sourceHash,
+        name: typeof entry.fileName === "string" && entry.fileName ? entry.fileName : basename(sourcePath) || entry.sourceHash.slice(0, 12),
+        path: sourcePath,
+        preview,
+        translatedAt: typeof entry.translatedAt === "string" ? entry.translatedAt : null,
+        lastOpenedAt: typeof entry.lastOpenedAt === "string" ? entry.lastOpenedAt : null,
+        hasOriginal,
+      })
+    }
+    return files
+  }
+
   async getState() {
-    const [skills, replies] = await Promise.all([this.listSkills(), this.listReplies()])
+    const [skills, files, replies] = await Promise.all([
+      this.listSkills(),
+      this.listFiles(),
+      this.listReplies(),
+    ])
     const preview = this.preview
       ? {
           ...this.preview,
@@ -1527,6 +1624,7 @@ export class TrDashboard {
       : null
     return {
       skills,
+      files,
       replies,
       active: this.active,
       completed: this.completed,
@@ -1665,6 +1763,42 @@ export class TrDashboard {
             const markdown = await readFile(join(this.repliesRoot, hash, "translation.md"), "utf8")
             html = await buildHtml(markdown)
             this.replyHtmlCache.set(hash, html)
+          }
+          sendHtml(response, 200, html)
+        }
+      } catch {
+        sendNotFound(response)
+      }
+      return
+    }
+    if (url.pathname.startsWith("/content/file/")) {
+      const rest = url.pathname.slice("/content/file/".length)
+      const original = rest.endsWith("/original")
+      const hash = decodeURIComponent(original ? rest.slice(0, -"/original".length) : rest)
+      if (!SOURCE_HASH_PATTERN.test(hash)) {
+        sendNotFound(response)
+        return
+      }
+      try {
+        if (original) {
+          let html = this.originalFileHtmlCache.get(hash)
+          if (!html) {
+            const source = await readFile(join(this.filesRoot, hash, "source.md"), "utf8")
+            const dir = detectMarkdownDirection(source)
+            html = await buildHtml(source, {
+              dir,
+              lang: dir === "ltr" ? "en" : "ar",
+              title: "النص الأصلي",
+            })
+            this.originalFileHtmlCache.set(hash, html)
+          }
+          sendHtml(response, 200, html)
+        } else {
+          let html = this.fileHtmlCache.get(hash)
+          if (!html) {
+            const markdown = await readFile(join(this.filesRoot, hash, "translation.md"), "utf8")
+            html = await buildHtml(markdown)
+            this.fileHtmlCache.set(hash, html)
           }
           sendHtml(response, 200, html)
         }

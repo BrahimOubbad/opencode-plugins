@@ -18,11 +18,21 @@ const ARCHIVE_VERSION = 1
 const SKILL_MARKDOWN_PATTERN = /\.(?:md|markdown)$/i
 const SKILL_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 
+function splitArguments(raw) {
+  const tokens = []
+  const pattern = /"([^"]*)"|'([^']*)'|(\S+)/g
+  let match
+  while ((match = pattern.exec(raw))) {
+    tokens.push(match[1] ?? match[2] ?? match[3])
+  }
+  return tokens
+}
+
 export function parseTrArguments(input) {
   const raw = String(input ?? "").trim()
   if (!raw) return { mode: "reply", force: false }
 
-  const tokens = raw.split(/\s+/).filter(Boolean)
+  const tokens = splitArguments(raw).filter(Boolean)
   let force = false
   const names = []
   for (const token of tokens) {
@@ -35,11 +45,19 @@ export function parseTrArguments(input) {
 
   if (names.length !== 1) {
     if (names.length === 0 && force) return { mode: "reply", force: true }
-    throw new Error("Usage: /tr [--force] [@skill-name]")
+    throw new Error("Usage: /tr [--force] [@skill-name | file.md]")
   }
-  const candidate = names[0].startsWith("@") ? names[0].slice(1) : names[0]
-  if (!SKILL_ID_PATTERN.test(candidate)) throw new Error(`Invalid skill name: ${names[0]}`)
-  return { mode: "skill", skillId: candidate, force }
+  const name = names[0]
+  if (name.startsWith("@")) {
+    const candidate = name.slice(1)
+    if (!SKILL_ID_PATTERN.test(candidate)) throw new Error(`Invalid skill name: ${name}`)
+    return { mode: "skill", skillId: candidate, force }
+  }
+  if (SKILL_MARKDOWN_PATTERN.test(name) || name.includes("/") || name.includes("\\") || name.startsWith("~")) {
+    return { mode: "file", filePath: name, force }
+  }
+  if (!SKILL_ID_PATTERN.test(name)) throw new Error(`Invalid skill name: ${name}`)
+  return { mode: "skill", skillId: name, force }
 }
 
 function isInside(base, target) {
