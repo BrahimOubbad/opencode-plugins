@@ -490,6 +490,7 @@ button, input, select { font: inherit; }
           <iframe class="preview-frame" id="preview-frame" title="معاينة النص قبل الترجمة"></iframe>
           <div class="preview-foot">
             <span class="preview-status" id="preview-status">راجع النص الأصلي قبل إرساله إلى الترجمة.</span>
+            <button class="btn" id="preview-copy" type="button">نسخ Markdown</button>
             <button class="btn" id="preview-cancel" type="button">إلغاء</button>
             <button class="btn primary" id="preview-confirm" type="button">ترجمة الآن</button>
           </div>
@@ -586,6 +587,7 @@ button, input, select { font: inherit; }
   const previewFiles = document.getElementById("preview-files");
   const previewFrame = document.getElementById("preview-frame");
   const previewStatus = document.getElementById("preview-status");
+  const previewCopy = document.getElementById("preview-copy");
   const previewCancel = document.getElementById("preview-cancel");
   const previewConfirm = document.getElementById("preview-confirm");
   const settingsModal = document.getElementById("settings-modal");
@@ -883,13 +885,67 @@ button, input, select { font: inherit; }
     }
     previewConfirm.disabled = previewBusy;
     previewCancel.disabled = previewBusy;
+    previewCopy.disabled = previewBusy;
+  };
+
+  const copyMarkdownText = async (text) => {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch {
+        // Fall back to execCommand below.
+      }
+    }
+    const textarea = document.createElement("textarea");
+    textarea.value = text;
+    textarea.setAttribute("readonly", "");
+    textarea.style.position = "fixed";
+    textarea.style.opacity = "0";
+    document.body.append(textarea);
+    textarea.select();
+    let copied = false;
+    try {
+      copied = document.execCommand("copy");
+    } catch {
+      copied = false;
+    }
+    textarea.remove();
+    return copied;
+  };
+
+  const copyPreviewMarkdown = async () => {
+    if (!state.preview || previewBusy) return;
+    const preview = state.preview;
+    try {
+      const response = await fetch(
+        "/api/preview/markdown?id=" +
+          encodeURIComponent(preview.id) +
+          "&index=" +
+          previewFileIndex,
+      );
+      if (!response.ok) throw new Error("Failed to load markdown");
+      const text = await response.text();
+      const copied = await copyMarkdownText(text);
+      previewStatus.textContent = copied ? "تم نسخ Markdown" : "تعذر نسخ Markdown";
+      if (copied) {
+        setTimeout(() => {
+          if (state.preview && state.preview.id === preview.id) {
+            previewStatus.textContent = "راجع النص الأصلي قبل إرساله إلى الترجمة.";
+          }
+        }, 2000);
+      }
+    } catch {
+      previewStatus.textContent = "تعذر نسخ Markdown";
+    }
   };
 
   const respondPreview = (action) => {
     if (!state.preview || previewBusy) return;
     previewBusy = true;
-    previewConfirm.disabled = true;
-    previewCancel.disabled = true;
+    previewConfirm.disabled = previewBusy;
+    previewCancel.disabled = previewBusy;
+    previewCopy.disabled = previewBusy;
     previewStatus.textContent = action === "translate" ? "جاري بدء الترجمة…" : "جاري الإلغاء…";
     fetch("/api/preview", {
       method: "POST",
@@ -903,6 +959,7 @@ button, input, select { font: inherit; }
         previewBusy = false;
         previewConfirm.disabled = false;
         previewCancel.disabled = false;
+        previewCopy.disabled = false;
         previewStatus.textContent = "تعذر تنفيذ الطلب، حاول مرة أخرى.";
       });
   };
@@ -1030,6 +1087,7 @@ button, input, select { font: inherit; }
   );
   previewConfirm.addEventListener("click", () => respondPreview("translate"));
   previewCancel.addEventListener("click", () => respondPreview("cancel"));
+  previewCopy.addEventListener("click", copyPreviewMarkdown);
 
   if (systemDark) {
     systemDark.addEventListener("change", () => {
@@ -1282,6 +1340,18 @@ export class TrDashboard {
     }
   }
 
+  previewMarkdown(id, index) {
+    if (!this.preview || this.preview.id !== id) return null
+    if (this.preview.kind === "reply") {
+      return typeof this.preview.source === "string" ? this.preview.source : null
+    }
+    if (Number.isInteger(index) && Array.isArray(this.preview.files)) {
+      const text = this.preview.files[index]?.text
+      return typeof text === "string" ? text : null
+    }
+    return null
+  }
+
   async hasOriginalSkill(skillId) {
     try {
       const archived = await stat(join(this.skillsRoot, skillId, "sources", "SKILL.md"))
@@ -1484,20 +1554,26 @@ export class TrDashboard {
       response.end()
       return
     }
-    if (request.method === "GET" && url.pathname === "/api/preview/page") {
+    if (request.method === "GET" && url.pathname === "/api/preview/markdown") {
       const id = url.searchParams.get("id")
       const index = Number.parseInt(url.searchParams.get("index") || "0", 10)
-      if (!this.preview || this.preview.id !== id) {
+      const markdown = this.previewMarkdown(id, index)
+      if (markdown === null) {
         sendNotFound(response)
         return
       }
-      let markdown
-      if (this.preview.kind === "reply") {
-        markdown = this.preview.source
-      } else if (Number.isInteger(index) && Array.isArray(this.preview.files)) {
-        markdown = this.preview.files[index]?.text
-      }
-      if (typeof markdown !== "string") {
+      response.writeHead(200, {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "no-store",
+      })
+      response.end(markdown)
+      return
+    }
+    if (request.method === "GET" && url.pathname === "/api/preview/page") {
+      const id = url.searchParams.get("id")
+      const index = Number.parseInt(url.searchParams.get("index") || "0", 10)
+      const markdown = this.previewMarkdown(id, index)
+      if (markdown === null) {
         sendNotFound(response)
         return
       }

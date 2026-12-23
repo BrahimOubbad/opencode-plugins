@@ -138,6 +138,7 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
   assert.match(html, /id="tab-options"/)
   assert.match(html, /id="preview-panel"/)
   assert.match(html, /id="preview-frame"/)
+  assert.match(html, /id="preview-copy"/)
   assert.match(html, /id="preview-toggle"/)
   assert.match(html, /id="mode-toggle"/)
   assert.match(html, /data-view-mode="translated"/)
@@ -302,6 +303,12 @@ test("waits for preview confirmation or cancellation before translation", async 
   assert.match(previewHtml, /<html lang="en" dir="ltr">/)
   assert.match(previewHtml, /<p>Original text before translation<\/p>/)
   assert.match(previewHtml, /معاينة النص الأصلي/)
+  const previewMarkdownResponse = await fetch(
+    new URL(`/api/preview/markdown?id=${encodeURIComponent(stateWithPreview.preview.id)}&index=0`, dashboard.url),
+  )
+  assert.equal(previewMarkdownResponse.status, 200)
+  assert.match(previewMarkdownResponse.headers.get("content-type"), /text\/plain/)
+  assert.equal(await previewMarkdownResponse.text(), "Original text before translation")
   const confirmResponse = await fetch(new URL("/api/preview", dashboard.url), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -337,6 +344,10 @@ test("waits for preview confirmation or cancellation before translation", async 
   assert.match(skillPreviewHtml, /<html lang="en" dir="ltr">/)
   assert.match(skillPreviewHtml, /<h1>Skill source<\/h1>/)
   assert.match(skillPreviewHtml, /<strong>Bold<\/strong>/)
+  const skillPreviewMarkdown = await fetch(
+    new URL(`/api/preview/markdown?id=${encodeURIComponent(stateWithFilePreview.preview.id)}&index=0`, dashboard.url),
+  )
+  assert.equal(await skillPreviewMarkdown.text(), "# Skill source\n\n**Bold** text")
   const cancelResponse = await fetch(new URL("/api/preview", dashboard.url), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
