@@ -384,6 +384,7 @@ test("builds a multipage skill viewer with folder navigation and rewritten links
   assert.match(html, /data-skill-page="SKILL\.md" dir="rtl" lang="ar">/)
   assert.match(html, /data-skill-page="references\/layouts\.md" dir="rtl" lang="ar" hidden>/)
   assert.match(html, /class="tree-file active" data-skill-link="SKILL\.md"/)
+  assert.match(html, /id="copy-page-md"/)
   assert.match(html, /data-skill-link="references\/layouts\.md"/)
   assert.match(html, /<summary dir="ltr">references<\/summary>/)
   assert.match(html, /<summary dir="ltr">android<\/summary>/)

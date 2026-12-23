@@ -19,6 +19,7 @@ test("renders a standalone RTL page with variable selection support", async () =
   const html = await buildHtml("```kotlin\nval total = count + 1\n```")
 
   assert.match(html, /<html lang="ar" dir="rtl">/)
+  assert.match(html, /id="copy-md-btn"/)
   assert.match(html, /data-variable="total" data-declaration="true"/)
   assert.match(html, /data-variable="count"/)
   assert.match(html, /var-selected/)

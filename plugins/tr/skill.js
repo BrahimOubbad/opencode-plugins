@@ -802,6 +802,21 @@ const SKILL_PAGE_STYLE = `
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.copy-page-btn {
+  margin-inline-start: auto;
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--soft);
+  border-radius: 7px;
+  padding: 4px 10px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+.copy-page-btn:hover { border-color: var(--accent); color: #f0f6fc; }
+.copy-page-btn:disabled { opacity: 0.5; cursor: default; }
 .sidebar-toggle {
   display: none;
   background: transparent;
@@ -904,17 +919,19 @@ function jsonForScript(value) {
     .replaceAll("\u2029", "\\u2029")
 }
 
-function buildNavigationScript(skillId, defaultPage) {
+function buildNavigationScript(skillId, defaultPage, pageMarkdowns) {
   return `<script>
 (() => {
   const skillId = ${jsonForScript(skillId)};
   const defaultPage = ${jsonForScript(defaultPage)};
+  const pageMarkdowns = ${jsonForScript(pageMarkdowns)};
   const pages = new Map(
     [...document.querySelectorAll("[data-skill-page]")].map((element) => [element.dataset.skillPage, element]),
   );
   const links = [...document.querySelectorAll("[data-skill-link]")];
   const layout = document.getElementById("skill-layout");
   const currentPath = document.getElementById("current-path");
+  let applicationPage = defaultPage;
 
   const pageFromHash = () => {
     const match = window.location.hash.match(/^#page=(.+)$/);
@@ -928,6 +945,7 @@ function buildNavigationScript(skillId, defaultPage) {
 
   const showPage = (requested, updateHash) => {
     const path = pages.has(requested) ? requested : defaultPage;
+    applicationPage = path;
     for (const [pagePath, element] of pages) element.hidden = pagePath !== path;
     for (const link of links) link.classList.toggle("active", link.dataset.skillLink === path);
     if (currentPath) currentPath.textContent = path;
@@ -965,6 +983,35 @@ function buildNavigationScript(skillId, defaultPage) {
   if (toggle) {
     toggle.addEventListener("click", () => {
       if (layout) layout.classList.toggle("sidebar-open");
+    });
+  }
+
+  const copyButton = document.getElementById("copy-page-md");
+  const copyText = async (text) => {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch {}
+    }
+    const textarea = document.createElement("textarea");
+    textarea.value = text;
+    textarea.setAttribute("readonly", "");
+    textarea.style.position = "fixed";
+    textarea.style.opacity = "0";
+    document.body.append(textarea);
+    textarea.select();
+    let copied = false;
+    try { copied = document.execCommand("copy"); } catch {}
+    textarea.remove();
+    return copied;
+  };
+  if (copyButton) {
+    copyButton.addEventListener("click", async () => {
+      const markdown = pageMarkdowns[applicationPage] || "";
+      const copied = await copyText(markdown);
+      copyButton.textContent = copied ? "تم النسخ" : "تعذر النسخ";
+      setTimeout(() => { copyButton.textContent = "نسخ Markdown"; }, 1600);
     });
   }
 
@@ -1012,6 +1059,7 @@ export async function buildSkillHtml({ skillId, files }) {
     )
     .join("\n")
 
+  const pageMarkdowns = Object.fromEntries(orderedFiles.map((file) => [file.path, file.markdown]))
   return `<!doctype html>
 <html lang="ar" dir="rtl">
 <head>
@@ -1035,6 +1083,7 @@ export async function buildSkillHtml({ skillId, files }) {
 <button class="sidebar-toggle" type="button" aria-label="تبديل قائمة الملفات" aria-controls="skill-sidebar">☰</button>
 <div class="skill-title" dir="ltr">@${safeSkillId}</div>
 <div class="current-path" id="current-path" dir="ltr">${escapeHtml(defaultPage)}</div>
+<button class="copy-page-btn" id="copy-page-md" type="button">نسخ Markdown</button>
 </header>
 <div class="skill-pages">
 ${pagesHtml}
@@ -1042,7 +1091,7 @@ ${pagesHtml}
 </main>
 </div>
 ${VARIABLE_HIGHLIGHT_SCRIPT}
-${buildNavigationScript(skillId, defaultPage)}
+${buildNavigationScript(skillId, defaultPage, pageMarkdowns)}
 </body>
 </html>
 `

@@ -150,6 +150,13 @@ Rules:
 __SOURCE__
 </source_markdown>`
 
+export function jsonForScript(value) {
+  return JSON.stringify(value)
+    .replaceAll("<", "\\u003c")
+    .replaceAll("\u2028", "\\u2028")
+    .replaceAll("\u2029", "\\u2029")
+}
+
 export function escapeHtml(value) {
   return String(value)
     .replaceAll("&", "&amp;")
@@ -902,6 +909,23 @@ tr:nth-child(even) td { background: rgba(255, 255, 255, 0.018); }
 hr { border: 0; border-top: 1px solid var(--border); margin: 2em 0; }
 img { max-width: 100%; height: auto; border-radius: 8px; }
 ::selection { background: #264f78; }
+.copy-md-btn {
+  position: fixed;
+  top: 14px;
+  left: 14px;
+  z-index: 30;
+  direction: rtl;
+  background: var(--panel);
+  color: var(--soft);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+}
+.copy-md-btn:hover { border-color: var(--accent); color: #f0f6fc; }
 `
 
 export const VARIABLE_HIGHLIGHT_SCRIPT = `<script>
@@ -941,6 +965,42 @@ export function detectMarkdownDirection(markdown) {
   return arabic > 0 && arabic >= latin * 0.5 ? "rtl" : "ltr"
 }
 
+function copyMarkdownScript(buttonId, markdown) {
+  return `<script>
+(() => {
+  const button = document.getElementById(${jsonForScript(buttonId)});
+  if (!button) return;
+  const markdown = ${jsonForScript(markdown)};
+  const copyText = async (text) => {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch {}
+    }
+    const textarea = document.createElement("textarea");
+    textarea.value = text;
+    textarea.setAttribute("readonly", "");
+    textarea.style.position = "fixed";
+    textarea.style.opacity = "0";
+    document.body.append(textarea);
+    textarea.select();
+    let copied = false;
+    try { copied = document.execCommand("copy"); } catch {}
+    textarea.remove();
+    return copied;
+  };
+  button.addEventListener("click", async () => {
+    const label = button.dataset.label || button.textContent;
+    button.dataset.label = label;
+    const copied = await copyText(markdown);
+    button.textContent = copied ? "تم النسخ" : "تعذر النسخ";
+    setTimeout(() => { button.textContent = label; }, 1600);
+  });
+})()
+</script>`
+}
+
 export async function buildHtml(markdown, options = {}) {
   const dir = options.dir === "ltr" ? "ltr" : "rtl"
   const lang = options.lang === "en" ? "en" : options.lang === "ar" ? "ar" : dir === "ltr" ? "en" : "ar"
@@ -956,12 +1016,14 @@ export async function buildHtml(markdown, options = {}) {
 <style>${PAGE_STYLE}</style>
 </head>
 <body>
+<button class="copy-md-btn" id="copy-md-btn" type="button">نسخ Markdown</button>
 <main>
 <article class="markdown" dir="${dir}">
 ${content}
 </article>
 </main>
 ${VARIABLE_HIGHLIGHT_SCRIPT}
+${copyMarkdownScript("copy-md-btn", markdown)}
 </body>
 </html>
 `

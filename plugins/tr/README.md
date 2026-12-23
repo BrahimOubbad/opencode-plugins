@@ -111,7 +111,7 @@ or:
 - IDE-style workspace with a top bar, **All / Skills / Reply history** tabs, search, grouped history
   by date, and breadcrumbs over the content pane.
 - Sidebar with **all translated skills** and **reply translation history** using translated previews.
-- Main pane displays the selected skill viewer or translated reply page.
+- Main pane displays the selected skill viewer or translated reply page. Both include a **نسخ Markdown** button that copies the current page's Markdown.
 - Toolbar **الترجمة / الأصل** switch previews either the translated page or the original archived
   Markdown source. If an older archive has no saved source, the original button is disabled.
 - New reply translations archive `source.md`; skill archives keep original Markdown under
