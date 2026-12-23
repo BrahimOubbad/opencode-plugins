@@ -37,11 +37,21 @@ const markdown = [
 test("caches the last reply translation and reuses it without model calls", async (t) => {
   const archiveRoot = await createTempDir(t)
   const translate = fakeTranslator()
-  const options = { markdown, archiveRoot, translate, retryDelayMs: 0 }
+  const progress = []
+  const options = {
+    markdown,
+    archiveRoot,
+    translate,
+    retryDelayMs: 0,
+    onProgress: (event) => progress.push(event),
+  }
 
   const first = await translateReplyWithCache(options)
   assert.equal(first.cached, false)
   assert.equal(translate.calls.length, 1)
+  assert.ok(
+    progress.some((event) => event.phase === "translating" && event.source === markdown),
+  )
   assert.ok(!translate.calls[0].includes("Modifier.Node"))
   assert.ok(!translate.calls[0].includes("keep this code comment untouched"))
   assert.ok(!translate.calls[0].includes("val answer = 42"))

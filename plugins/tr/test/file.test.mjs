@@ -78,12 +78,14 @@ test("previews, translates, caches, and re-translates Markdown files", async (t)
   await writeFile(filePath, markdown, "utf8")
 
   const translate = fakeTranslator()
+  const progress = []
   const baseOptions = {
     filePath,
     baseDirs: [root],
     archiveRoot,
     translate,
     retryDelayMs: 0,
+    onProgress: (event) => progress.push(event),
   }
   const previews = []
   const cancelled = await translateMarkdownFileWithCache({
@@ -116,6 +118,9 @@ test("previews, translates, caches, and re-translates Markdown files", async (t)
   assert.ok(translate.calls.every((chunk) => !chunk.includes("Modifier.Node")))
   assert.match(first.translated, /```kotlin\n\/\/ keep this comment untouched\nval answer = 42\n```/)
   assert.equal(await readFile(join(first.archiveDir, "source.md"), "utf8"), markdown.trim())
+  assert.ok(
+    progress.some((event) => event.phase === "translating" && event.source === markdown.trim()),
+  )
 
   const history = JSON.parse(await readFile(first.historyFile, "utf8"))
   assert.equal(history.entries.length, 1)

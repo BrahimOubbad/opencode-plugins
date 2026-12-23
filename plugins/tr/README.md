@@ -11,7 +11,7 @@ page with syntax-highlighted code.
 - `/tr @skill-name` translates an installed skill folder (for example `/tr @jetpack-compose-performance`) into a multi-page Arabic HTML viewer.
 - A single browser translation center lists all translated skills and reply history in one page; selecting an item shows it in the main pane.
 - Each translation has a **الترجمة / الأصل** toggle in the toolbar to preview either the translated page or the original Markdown source.
-- Translation loading progress appears in the same open browser dashboard window. While the dashboard is connected, later translations update it without opening new windows.
+- Translation loading progress appears in the same open browser dashboard window, keeping the original Markdown preview visible while the model translates. While the dashboard is connected, later translations update it without opening new windows.
 - Before a new translation is sent to the model, the dashboard shows a preview of the original reply text or the skill files that still need translation, with **ترجمة الآن** and **إلغاء** actions. Cached content skips the preview step.
 - The skill viewer has a collapsible folder sidebar, internal Markdown link navigation, and browser Back/Forward support.
 - Translated replies and skills are archived locally and reused on later runs without calling the translation model again.
@@ -124,7 +124,7 @@ or:
 
 `/tr` opens a single local dashboard page served on `127.0.0.1` by the plugin:
 
-- IDE-style workspace with a top bar, **All / Skills / Reply history** tabs, search, grouped history
+- IDE-style workspace with a top bar, **All / Skills / Files / Reply history** tabs, search, grouped history
   by date, and breadcrumbs over the content pane.
 - Sidebar with **all translated skills**, **translated Markdown files**, and **reply translation history** using translated previews.
 - Main pane displays the selected skill viewer or translated reply page. Both include a **نسخ Markdown** copy-icon button that copies the current page's Markdown.
@@ -133,7 +133,8 @@ or:
 - New reply translations archive `source.md`; skill archives keep original Markdown under
   `sources/` (older skill archives fall back to the installed skill folder).
 - Loading progress for the active `/tr` job appears at the top of the main pane in the same open
-  dashboard window.
+  dashboard window, while the content pane keeps showing the original Markdown preview until the
+  translated page is ready.
 - New translations first open a preview panel showing the original reply or pending skill files
   rendered as Markdown with file switching, **نسخ Markdown** copy-icon button, **ترجمة الآن**, and **إلغاء** before any
   model call starts.

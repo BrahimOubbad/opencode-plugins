@@ -140,8 +140,10 @@ test("reuses archived translations unless files change or force is used", async 
   }
 
   const progress = []
+  const originals = []
   const first = await translateSkillDocumentation({
     ...baseOptions,
+    onOriginal: (original) => originals.push(original),
     onProgress: (event) => progress.push(event),
   })
   assert.equal(first.totalFiles, 2)
@@ -164,6 +166,13 @@ test("reuses archived translations unless files change or force is used", async 
     /keep this comment/,
   )
   assert.ok(progress.some((event) => event.status === "chunk" && event.fileIndex === 1))
+  assert.equal(originals.length, 1)
+  assert.equal(originals[0].skillId, "my-skill")
+  assert.deepEqual(
+    originals[0].files.map((file) => file.path),
+    ["SKILL.md", "references/guide.md"],
+  )
+  assert.match(originals[0].files[0].markdown, /keep this comment/)
 
   const manifestPath = join(archiveRoot, "my-skill", "manifest.json")
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"))

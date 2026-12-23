@@ -639,6 +639,7 @@ button, input, select { font: inherit; }
   let previewId = null;
   let previewFileIndex = 0;
   let previewBusy = false;
+  let showingActiveOriginal = null;
 
   const systemDark = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
 
@@ -802,14 +803,36 @@ button, input, select { font: inherit; }
     }
   };
 
+  const setFrameSource = (source) => {
+    if (frame.dataset.src === source) return;
+    frame.dataset.src = source;
+    frame.src = source;
+  };
+
   const updateFrameSource = () => {
     if (!selected) return;
     const base = "/content/" + selected.kind + "/" + encodeURIComponent(selected.id);
-    frame.src = viewMode === "original" ? base + "/original" : base;
+    setFrameSource(viewMode === "original" ? base + "/original" : base);
+  };
+
+  const renderCrumb = () => {
+    if (!selected) {
+      crumb.textContent = "اختر ترجمة";
+      return;
+    }
+    const { kind, id } = selected;
+    if (kind === "skill") crumb.textContent = "@" + id;
+    else if (kind === "file") {
+      const file = state.files.find((item) => item.sourceHash === id);
+      crumb.textContent = "ملف · " + (file && (file.path || file.name) ? file.path || file.name : id.slice(0, 12));
+    } else {
+      const reply = state.replies.find((item) => item.sourceHash === id);
+      crumb.textContent = "سجل الردود · " + (reply && reply.preview ? reply.preview.slice(0, 58) : id.slice(0, 12));
+    }
   };
 
   const updateModeToggle = () => {
-    if (!selected) {
+    if (!selected || showingActiveOriginal) {
       modeToggle.hidden = true;
       return;
     }
@@ -832,18 +855,12 @@ button, input, select { font: inherit; }
     const changed = !selected || selected.kind !== kind || selected.id !== id;
     selected = { kind, id };
     if (changed) viewMode = "translated";
+    showingActiveOriginal = null;
     updateFrameSource();
     frame.hidden = false;
     emptyState.hidden = true;
     openFull.disabled = false;
-    if (kind === "skill") crumb.textContent = "@" + id;
-    else if (kind === "file") {
-      const file = state.files.find((item) => item.sourceHash === id);
-      crumb.textContent = "ملف · " + (file && (file.path || file.name) ? file.path || file.name : id.slice(0, 12));
-    } else {
-      const reply = state.replies.find((item) => item.sourceHash === id);
-      crumb.textContent = "سجل الردود · " + (reply && reply.preview ? reply.preview.slice(0, 58) : id.slice(0, 12));
-    }
+    renderCrumb();
     window.history.replaceState(null, "", "#" + kind + "=" + encodeURIComponent(id));
     renderLists();
     updateModeToggle();
@@ -852,12 +869,13 @@ button, input, select { font: inherit; }
   const clearSelection = () => {
     selected = null;
     viewMode = "translated";
+    showingActiveOriginal = null;
     frame.hidden = true;
-    frame.src = "about:blank";
+    setFrameSource("about:blank");
     emptyState.hidden = false;
     openFull.disabled = true;
     modeToggle.hidden = true;
-    crumb.textContent = "اختر ترجمة";
+    renderCrumb();
     renderLists();
   };
 
@@ -1080,7 +1098,34 @@ button, input, select { font: inherit; }
       if (recent && has(recent.kind, recent.id)) select(recent.kind, recent.id);
     } else if (!has(selected.kind, selected.id)) {
       clearSelection();
+    }
+
+    const active = state.active;
+    const activeKey =
+      active && active.hasOriginal && !state.preview
+        ? [active.kind || "", active.id || "", active.startedAt || "", active.title || ""].join(":")
+        : null;
+    if (activeKey) {
+      if (showingActiveOriginal !== activeKey) {
+        showingActiveOriginal = activeKey;
+        setFrameSource("/api/active/original?job=" + encodeURIComponent(activeKey));
+        frame.hidden = false;
+        emptyState.hidden = true;
+        openFull.disabled = false;
+        crumb.textContent = (active.title || "/tr") + " · النص الأصلي";
+      }
+      renderLists();
+      updateModeToggle();
       return;
+    }
+    if (showingActiveOriginal) {
+      showingActiveOriginal = null;
+      if (selected) {
+        updateFrameSource();
+        frame.hidden = false;
+        emptyState.hidden = true;
+        renderCrumb();
+      }
     }
     renderLists();
     updateModeToggle();
@@ -1165,7 +1210,9 @@ button, input, select { font: inherit; }
     renderLists();
   });
   openFull.addEventListener("click", () => {
-    if (selected) window.open(frame.src, "_blank", "noopener");
+    if (!frame.hidden && frame.src && frame.src !== "about:blank") {
+      window.open(frame.src, "_blank", "noopener");
+    }
   });
   modeToggle.addEventListener("click", (event) => {
     const button = event.target instanceof Element ? event.target.closest("[data-view-mode]") : null;
@@ -1238,6 +1285,8 @@ export class TrDashboard {
     this.clients = new Set()
     this.settings = { ...DEFAULT_SETTINGS }
     this.active = null
+    this.activeOriginal = null
+    this.activeOriginalHtml = null
     this.completed = null
     this.preview = null
     this.previewResolver = null
@@ -1322,8 +1371,56 @@ export class TrDashboard {
   }
 
   begin(job) {
-    this.active = { ...job, startedAt: new Date().toISOString() }
+    const { original = null, ...active } = job || {}
+    this.activeOriginal = null
+    this.activeOriginalHtml = null
+    if (original && typeof original === "object") {
+      if (typeof original.markdown === "string" && original.markdown.trim()) {
+        this.activeOriginal = { markdown: original.markdown }
+      } else if (Array.isArray(original.files)) {
+        const files = original.files
+          .filter(
+            (file) =>
+              file && typeof file.path === "string" && typeof file.markdown === "string",
+          )
+          .map((file) => ({ path: file.path, markdown: file.markdown }))
+        if (files.length > 0) {
+          this.activeOriginal = {
+            skillId: typeof original.skillId === "string" ? original.skillId : active.id || "",
+            files,
+          }
+        }
+      }
+    }
+    this.active = { ...active, startedAt: new Date().toISOString() }
     this.broadcast()
+  }
+
+  async activeOriginalPage() {
+    if (!this.activeOriginal) return null
+    if (this.activeOriginalHtml) return this.activeOriginalHtml
+    if (typeof this.activeOriginal.markdown === "string") {
+      const markdown = this.activeOriginal.markdown
+      const dir = detectMarkdownDirection(markdown)
+      const html = await buildHtml(markdown, {
+        dir,
+        lang: dir === "ltr" ? "en" : "ar",
+        title: "النص الأصلي",
+      })
+      this.activeOriginalHtml = html
+      return html
+    }
+    const skillId = this.activeOriginal.skillId || "skill"
+    const files = this.activeOriginal.files.map((file) => {
+      const dir = detectMarkdownDirection(file.markdown)
+      return { ...file, dir, lang: dir === "ltr" ? "en" : "ar" }
+    })
+    const html = (await buildSkillHtml({ skillId, files })).replace(
+      " — الترجمة العربية</title>",
+      " — النص الأصلي</title>",
+    )
+    this.activeOriginalHtml = html
+    return html
   }
 
   requestPreview(job) {
@@ -1358,12 +1455,15 @@ export class TrDashboard {
 
   update(patch) {
     if (!this.active) return
-    this.active = { ...this.active, ...patch }
+    const { original: _original, ...rest } = patch || {}
+    this.active = { ...this.active, ...rest }
     this.broadcast()
   }
 
   finish(result) {
     this.active = null
+    this.activeOriginal = null
+    this.activeOriginalHtml = null
     if (result?.kind === "reply" && result.id) this.replyHtmlCache.delete(result.id)
     if (result?.kind === "file" && result.id) {
       this.fileHtmlCache.delete(result.id)
@@ -1379,6 +1479,8 @@ export class TrDashboard {
 
   fail() {
     this.active = null
+    this.activeOriginal = null
+    this.activeOriginalHtml = null
     if (this.previewResolver) {
       const resolvePreview = this.previewResolver
       this.previewResolver = null
@@ -1626,7 +1728,9 @@ export class TrDashboard {
       skills,
       files,
       replies,
-      active: this.active,
+      active: this.active
+        ? { ...this.active, hasOriginal: Boolean(this.activeOriginal) }
+        : null,
       completed: this.completed,
       preview,
       settings: this.settings,
@@ -1671,6 +1775,16 @@ export class TrDashboard {
     if (url.pathname === "/favicon.ico") {
       response.writeHead(204)
       response.end()
+      return
+    }
+    if (url.pathname === "/api/active/original") {
+      try {
+        const html = await this.activeOriginalPage()
+        if (!html) sendNotFound(response)
+        else sendHtml(response, 200, html)
+      } catch {
+        sendNotFound(response)
+      }
       return
     }
     if (request.method === "GET" && url.pathname === "/api/preview/markdown") {

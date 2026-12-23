@@ -583,6 +583,16 @@ export async function translateSkillDocumentation(options = {}) {
     })
   }
 
+  if (typeof options.onOriginal === "function") {
+    options.onOriginal({
+      skillId,
+      files: plannedFiles.map((plan) => ({
+        path: plan.file.path,
+        markdown: plan.rawMarkdown,
+      })),
+    })
+  }
+
   const pendingFiles = plannedFiles.filter((plan) => !plan.reused)
   if (pendingFiles.length > 0 && typeof options.confirmPreview === "function") {
     const confirmed = await options.confirmPreview({

@@ -132,7 +132,7 @@ export async function translateReplyWithCache(options = {}) {
         return { cancelled: true, sourceHash: hash, archiveDir, historyFile }
       }
     }
-    onProgress({ phase: "translating" })
+    onProgress({ phase: "translating", source })
     translatedMarkdown = await translateProtectedMarkdown(source, translateChunk, {
       label: "reply",
       retryDelayMs,

@@ -38,8 +38,9 @@ self-contained with its own `package.json`, lockfile, tests, and runtime depende
 - `reply.js`: reply translation cache/history, `source.md` archival, preview callback support.
 - `dashboard.js`: embedded dashboard HTML/CSS/JS and local HTTP server on `127.0.0.1` ephemeral port.
   Routes include `/`, `/events` (SSE state), `/api/state`, `/api/settings`, `/api/preview` (confirm/
-  cancel), `/api/preview/page`, `/api/preview/markdown`, `/content/skill/<id>[/original]`,
-  `/content/reply/<hash>[/original]`, and `/content/file/<hash>[/original]`.
+  cancel), `/api/preview/page`, `/api/preview/markdown`, `/api/active/original`,
+  `/content/skill/<id>[/original]`, `/content/reply/<hash>[/original]`, and
+  `/content/file/<hash>[/original]`.
 - `TRANSLATION_MODEL` in `lib.js` is `providerID: "opencode-go"`, `id: "deepseek-v4.1-flash"`;
   update README requirements if changed.
 
@@ -55,6 +56,10 @@ self-contained with its own `package.json`, lockfile, tests, and runtime depende
   never raw `<pre>` text, and expose `نسخ Markdown` copy support.
 - **Direction:** translated pages are RTL Arabic; original and pre-translation previews detect source
   direction (`detectMarkdownDirection`) and render English as LTR. Code blocks stay LTR.
+- **Loading preview:** while a `/tr` job is active, the dashboard shows the job's original Markdown
+  (or original skill files) in the content pane under the loading strip, then selects the translated
+  page on completion. `begin()` stores this original separately and `/api/state`/SSE only exposes
+  `active.hasOriginal`; never broadcast original markdown in state.
 - **Archives:** skill archives live in `~/.local/share/opencode/tr-skills/`, reply archives in
   `~/.local/share/opencode/tr-replies/`, Markdown file archives in
   `~/.local/share/opencode/tr-files/`, dashboard settings in

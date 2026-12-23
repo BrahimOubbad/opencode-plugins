@@ -155,7 +155,7 @@ export default {
                 const previewEnabled = dashboard.settings.previewBeforeTranslate !== false
                 if (dashboard.clientCount === 0) openInBrowser(dashboard.url)
                 let jobStarted = false
-                const startJob = () => {
+                const startJob = (source) => {
                   if (jobStarted) return
                   jobStarted = true
                   dashboard.begin({
@@ -163,6 +163,7 @@ export default {
                     id: null,
                     title: `/tr ${label}`,
                     message: "جاري ترجمة الملف…",
+                    original: typeof source === "string" && source ? { markdown: source } : undefined,
                   })
                 }
 
@@ -189,7 +190,7 @@ export default {
                     if (progress.phase === "cached") {
                       setStatus("/tr cached")
                     } else {
-                      startJob()
+                      startJob(progress.source)
                       setStatus(`/tr ${label}`)
                       dashboard.update({ message: "جاري ترجمة الملف…", progress: null })
                     }
@@ -217,6 +218,9 @@ export default {
                 const previewEnabled = dashboard.settings.previewBeforeTranslate !== false
                 if (dashboard.clientCount === 0) openInBrowser(dashboard.url)
                 let jobStarted = false
+                let originalFiles = null
+                const jobOriginal = () =>
+                  originalFiles ? { skillId, files: originalFiles } : undefined
                 const startJob = () => {
                   if (jobStarted) return
                   jobStarted = true
@@ -225,6 +229,7 @@ export default {
                     id: skillId,
                     title: `/tr @${skillId}`,
                     message: "بدء ترجمة المهارة…",
+                    original: jobOriginal(),
                   })
                 }
 
@@ -250,6 +255,9 @@ export default {
                         return confirmed
                       }
                     : undefined,
+                  onOriginal: (original) => {
+                    originalFiles = original.files
+                  },
                   onProgress: (progress) => {
                     if (!progress.reused) startJob()
                     setStatus(formatSkillProgress(progress))
@@ -262,7 +270,15 @@ export default {
                 }
                 setStatus(`/tr @${skillId} rendering`)
                 if (jobStarted) dashboard.update({ message: "جاري إنشاء صفحة المهارة…", progress: 1 })
-                else dashboard.begin({ kind: "skill", id: skillId, title: `/tr @${skillId}`, message: "جاري إنشاء صفحة المهارة…", progress: 1 })
+                else
+                  dashboard.begin({
+                    kind: "skill",
+                    id: skillId,
+                    title: `/tr @${skillId}`,
+                    message: "جاري إنشاء صفحة المهارة…",
+                    progress: 1,
+                    original: jobOriginal(),
+                  })
                 const html = await buildSkillHtml({ skillId, files: result.pages })
                 await writeSkillHtmlFile(html, { skillId })
                 dashboard.finish({ kind: "skill", id: skillId })
@@ -297,7 +313,7 @@ export default {
               const previewEnabled = dashboard.settings.previewBeforeTranslate !== false
               if (dashboard.clientCount === 0) openInBrowser(dashboard.url)
               let jobStarted = false
-              const startJob = () => {
+              const startJob = (source) => {
                 if (jobStarted) return
                 jobStarted = true
                 dashboard.begin({
@@ -305,6 +321,7 @@ export default {
                   id: null,
                   title: "/tr",
                   message: "جاري ترجمة آخر رد…",
+                  original: typeof source === "string" && source ? { markdown: source } : undefined,
                 })
               }
 
@@ -330,7 +347,7 @@ export default {
                   if (progress.phase === "cached") {
                     setStatus("/tr cached")
                   } else {
-                    startJob()
+                    startJob(progress.source)
                     setStatus("/tr")
                     dashboard.update({ message: "جاري ترجمة آخر رد…", progress: null })
                   }

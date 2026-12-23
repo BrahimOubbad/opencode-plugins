@@ -175,6 +175,7 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
   assert.match(html, /data-view-mode="original"/)
   assert.match(html, /data-theme="dark"/)
   assert.match(html, /new EventSource\("\/events"\)/)
+  assert.match(html, /\/api\/active\/original/)
   assert.match(html, /content-frame/)
   for (const match of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
     assert.doesNotThrow(() => new Function(match[1]))
@@ -325,6 +326,79 @@ test("streams loading and completion state over SSE to the open dashboard", asyn
   dashboard.fail()
   await events.waitFor((message) => message.active === null, from)
   assert.equal(dashboard.clientCount, 1)
+})
+
+test("shows the original preview while an active translation is loading", async (t) => {
+  const { root, skillsRoot, repliesRoot, filesRoot, settingsFile } = await seedArchives()
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const dashboard = await new TrDashboard({ skillsRoot, repliesRoot, filesRoot, settingsFile }).start()
+  t.after(() => dashboard.close())
+
+  const events = await connectEvents(dashboard.url)
+  t.after(() => events.close())
+  await events.waitFor((message) => Array.isArray(message.skills) && Array.isArray(message.replies))
+
+  let from = events.messages.length
+  dashboard.begin({
+    kind: "file",
+    id: null,
+    title: "/tr AGENTS.md",
+    message: "جاري ترجمة الملف…",
+    original: { markdown: "# Original loading text\n\nEnglish paragraph with `code`.\n" },
+  })
+  await events.waitFor((message) => message.active?.hasOriginal === true, from)
+
+  const state = await (await fetch(new URL("/api/state", dashboard.url))).json()
+  assert.equal(state.active.hasOriginal, true)
+  assert.equal(state.active.original, undefined)
+  assert.equal(state.active.markdown, undefined)
+  assert.ok(!JSON.stringify(state).includes("Original loading text"))
+
+  const originalResponse = await fetch(new URL("/api/active/original", dashboard.url))
+  assert.equal(originalResponse.status, 200)
+  const originalHtml = await originalResponse.text()
+  assert.match(originalHtml, /<html lang="en" dir="ltr">/)
+  assert.match(originalHtml, /<h1>Original loading text<\/h1>/)
+  assert.match(originalHtml, /<code>code<\/code>/)
+  assert.match(originalHtml, /النص الأصلي/)
+
+  from = events.messages.length
+  dashboard.update({ message: "نصف الطريق", progress: 0.5 })
+  await events.waitFor((message) => message.active?.progress === 0.5, from)
+  const duringResponse = await fetch(new URL("/api/active/original", dashboard.url))
+  assert.equal(duringResponse.status, 200)
+  assert.match(await duringResponse.text(), /Original loading text/)
+
+  from = events.messages.length
+  dashboard.finish({ kind: "file", id: fileHash })
+  await events.waitFor((message) => message.active === null, from)
+  assert.equal((await fetch(new URL("/api/active/original", dashboard.url))).status, 404)
+
+  from = events.messages.length
+  dashboard.begin({
+    kind: "skill",
+    id: "jetpack-compose-performance",
+    title: "/tr @jetpack-compose-performance",
+    message: "بدء ترجمة المهارة…",
+    original: {
+      skillId: "jetpack-compose-performance",
+      files: [
+        { path: "SKILL.md", markdown: "# Skill original\n\nEnglish skill body.\n" },
+        { path: "references/guide.md", markdown: "# Guide original\n\nDetails.\n" },
+      ],
+    },
+  })
+  await events.waitFor((message) => message.active?.kind === "skill", from)
+  const skillOriginalResponse = await fetch(new URL("/api/active/original", dashboard.url))
+  assert.equal(skillOriginalResponse.status, 200)
+  const skillOriginalHtml = await skillOriginalResponse.text()
+  assert.match(skillOriginalHtml, /data-skill-page="SKILL\.md" dir="ltr" lang="en"/)
+  assert.match(skillOriginalHtml, /Skill original/)
+  assert.match(skillOriginalHtml, /data-skill-link="references\/guide\.md"/)
+  assert.match(skillOriginalHtml, /النص الأصلي/)
+
+  dashboard.fail()
+  assert.equal((await fetch(new URL("/api/active/original", dashboard.url))).status, 404)
 })
 
 test("waits for preview confirmation or cancellation before translation", async (t) => {

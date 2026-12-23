@@ -180,7 +180,7 @@ export async function translateMarkdownFileWithCache(options = {}) {
         }
       }
     }
-    onProgress({ phase: "translating" })
+    onProgress({ phase: "translating", source })
     translatedMarkdown = await translateProtectedMarkdown(source, translateChunk, {
       label: resolved.name,
       retryDelayMs,
