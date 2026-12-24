@@ -29,35 +29,56 @@ function splitArguments(raw) {
 }
 
 export function parseTrArguments(input) {
-  const raw = String(input ?? "").trim()
+  let raw = String(input ?? "").trim()
   if (!raw) return { mode: "reply", force: false }
 
-  const tokens = splitArguments(raw).filter(Boolean)
   let force = false
+  while (true) {
+    const leadingFlag = raw.match(/^(?:--force|-f)(?:\s+|$)/)
+    if (!leadingFlag) break
+    force = true
+    raw = raw.slice(leadingFlag[0].length).trim()
+  }
+  if (!raw) return { mode: "reply", force }
+
+  const tokens = splitArguments(raw).filter(Boolean)
   const names = []
+  let targetForce = force
   for (const token of tokens) {
     if (token === "--force" || token === "-f") {
-      force = true
+      targetForce = true
       continue
     }
     names.push(token)
   }
 
-  if (names.length !== 1) {
-    if (names.length === 0 && force) return { mode: "reply", force: true }
-    throw new Error("Usage: /tr [--force] [@skill-name | file.md]")
-  }
-  const name = names[0]
-  if (name.startsWith("@")) {
+  if (raw.startsWith("@")) {
+    if (names.length !== 1) {
+      throw new Error("Usage: /tr [--force] [@skill-name | file.md | text]")
+    }
+    const name = names[0]
     const candidate = name.slice(1)
     if (!SKILL_ID_PATTERN.test(candidate)) throw new Error(`Invalid skill name: ${name}`)
-    return { mode: "skill", skillId: candidate, force }
+    return { mode: "skill", skillId: candidate, force: targetForce }
   }
-  if (SKILL_MARKDOWN_PATTERN.test(name) || name.includes("/") || name.includes("\\") || name.startsWith("~")) {
-    return { mode: "file", filePath: name, force }
+
+  if (names.length === 1) {
+    const name = names[0]
+    if (
+      SKILL_MARKDOWN_PATTERN.test(name) ||
+      name.includes("/") ||
+      name.includes("\\") ||
+      name.startsWith("~")
+    ) {
+      return { mode: "file", filePath: name, force: targetForce }
+    }
+    const withoutTrailingFlags = raw.replace(/(?:\s+(?:--force|-f))+\s*$/, "")
+    if (withoutTrailingFlags === name && SKILL_ID_PATTERN.test(name)) {
+      return { mode: "skill", skillId: name, force: targetForce }
+    }
   }
-  if (!SKILL_ID_PATTERN.test(name)) throw new Error(`Invalid skill name: ${name}`)
-  return { mode: "skill", skillId: name, force }
+
+  return { mode: "text", text: raw, force }
 }
 
 function isInside(base, target) {

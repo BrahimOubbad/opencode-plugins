@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import { createSignal, onCleanup, Show } from "solid-js"
-import { extractLastAssistantMarkdown, openInBrowser } from "./lib.js"
+import { extractLastAssistantMarkdown, focusBrowserWindow, openInBrowser } from "./lib.js"
 import {
   buildSkillHtml,
   parseTrArguments,
@@ -81,6 +81,16 @@ export default {
       return dashboardPromise
     }
 
+    function showDashboard(dashboard) {
+      if (dashboard.clientCount === 0) {
+        openInBrowser(dashboard.url)
+        return
+      }
+      if (dashboard.settings.focusBrowserOnRun === false) return
+      dashboard.focusClients(700).catch(() => {})
+      focusBrowserWindow()
+    }
+
     function TmLoading() {
       const [frame, setFrame] = createSignal(0)
       const timer = setInterval(() => {
@@ -115,9 +125,9 @@ export default {
       commands: [
         {
           id: "tr.translate",
-          title: "Translate last reply or skill to Arabic",
+          title: "Translate last reply, text, file, or skill to Arabic",
           description:
-            "Translate the last assistant reply, or a skill with /tr @skill-name, to Arabic and open it in the browser",
+            "Translate the last assistant reply, inline text, a Markdown file (/tr file.md), or a skill (/tr @skill-name) to Arabic and open it in the browser",
           group: "Session",
           palette: true,
           slash: { name: "tr", aliases: ["tm", "ar"], arguments: true },
@@ -145,7 +155,9 @@ export default {
                 ? `/tr @${command.skillId}`
                 : command.mode === "file"
                   ? `/tr ${initialFileLabel}`
-                  : "/tr",
+                  : command.mode === "text"
+                    ? "/tr text"
+                    : "/tr",
             )
             let dashboard = null
             try {
@@ -153,7 +165,7 @@ export default {
                 const label = initialFileLabel
                 dashboard = await getDashboard()
                 const previewEnabled = dashboard.settings.previewBeforeTranslate !== false
-                if (dashboard.clientCount === 0) openInBrowser(dashboard.url)
+                showDashboard(dashboard)
                 let jobStarted = false
                 const startJob = (source) => {
                   if (jobStarted) return
@@ -216,7 +228,7 @@ export default {
                 const { skillId } = command
                 dashboard = await getDashboard()
                 const previewEnabled = dashboard.settings.previewBeforeTranslate !== false
-                if (dashboard.clientCount === 0) openInBrowser(dashboard.url)
+                showDashboard(dashboard)
                 let jobStarted = false
                 let originalFiles = null
                 const jobOriginal = () =>
@@ -296,22 +308,30 @@ export default {
                 return
               }
 
-              const current = context.ui.router.current()
-              const isSession = current?.type === "session" || current?.name === "session"
-              const sessionID = current?.sessionID ?? current?.params?.sessionID
-              if (!isSession || !sessionID) {
-                context.ui.toast.show({ message: "Open a session first", variant: "warning" })
-                return
+              const inlineText = command.mode === "text"
+              let markdown: string
+              if (inlineText) {
+                markdown = command.text
+              } else {
+                const current = context.ui.router.current()
+                const isSession = current?.type === "session" || current?.name === "session"
+                const sessionID = current?.sessionID ?? current?.params?.sessionID
+                if (!isSession || !sessionID) {
+                  context.ui.toast.show({ message: "Open a session first", variant: "warning" })
+                  return
+                }
+
+                const contextResponse = await context.client.session.context({ sessionID })
+                const messages = Array.isArray(contextResponse) ? contextResponse : contextResponse?.data ?? []
+                markdown = extractLastAssistantMarkdown(messages)
+                if (!markdown) throw new Error("No assistant reply with text found in this session")
               }
 
-              const contextResponse = await context.client.session.context({ sessionID })
-              const messages = Array.isArray(contextResponse) ? contextResponse : contextResponse?.data ?? []
-              const markdown = extractLastAssistantMarkdown(messages)
-              if (!markdown) throw new Error("No assistant reply with text found in this session")
-
+              const jobTitle = inlineText ? "/tr text" : "/tr"
+              const jobMessage = inlineText ? "جاري ترجمة النص…" : "جاري ترجمة آخر رد…"
               dashboard = await getDashboard()
               const previewEnabled = dashboard.settings.previewBeforeTranslate !== false
-              if (dashboard.clientCount === 0) openInBrowser(dashboard.url)
+              showDashboard(dashboard)
               let jobStarted = false
               const startJob = (source) => {
                 if (jobStarted) return
@@ -319,8 +339,8 @@ export default {
                 dashboard.begin({
                   kind: "reply",
                   id: null,
-                  title: "/tr",
-                  message: "جاري ترجمة آخر رد…",
+                  title: jobTitle,
+                  message: jobMessage,
                   original: typeof source === "string" && source ? { markdown: source } : undefined,
                 })
               }
@@ -335,7 +355,7 @@ export default {
                       const confirmed = await dashboard.requestPreview({
                         kind: "reply",
                         id: null,
-                        title: "/tr",
+                        title: jobTitle,
                         subtitle: `${preview.lines} سطر · ${preview.chars} حرف`,
                         source: preview.source,
                       })
@@ -349,7 +369,7 @@ export default {
                   } else {
                     startJob(progress.source)
                     setStatus("/tr")
-                    dashboard.update({ message: "جاري ترجمة آخر رد…", progress: null })
+                    dashboard.update({ message: jobMessage, progress: null })
                   }
                 },
               })
@@ -361,7 +381,9 @@ export default {
               if (result.cached && !command.force) {
                 context.ui.toast.show({
                   title: "/tr cached",
-                  message: "Opened archived translation for the last reply",
+                  message: inlineText
+                    ? "Opened archived translation for this text"
+                    : "Opened archived translation for the last reply",
                   variant: "info",
                   duration: 3000,
                 })

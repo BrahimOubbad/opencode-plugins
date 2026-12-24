@@ -28,6 +28,7 @@ const DEFAULT_SETTINGS = Object.freeze({
   defaultTab: "all",
   autoSelectLatest: true,
   previewBeforeTranslate: true,
+  focusBrowserOnRun: true,
 })
 
 function normalizeSettings(value) {
@@ -42,6 +43,10 @@ function normalizeSettings(value) {
       typeof value?.previewBeforeTranslate === "boolean"
         ? value.previewBeforeTranslate
         : DEFAULT_SETTINGS.previewBeforeTranslate,
+    focusBrowserOnRun:
+      typeof value?.focusBrowserOnRun === "boolean"
+        ? value.focusBrowserOnRun
+        : DEFAULT_SETTINGS.focusBrowserOnRun,
   }
 }
 
@@ -575,6 +580,16 @@ button, input, select { font: inherit; }
       </label>
     </div>
 
+    <div class="setting">
+      <label class="checkbox-row">
+        <input type="checkbox" id="focus-browser-toggle">
+        <span>
+          <strong>إحضار نافذة المتصفح إلى الأمام عند تشغيل /tr</strong>
+          <span>عند تشغيل /tr، افتح لوحة التحكم أو أحضر نافذة المتصفح المفتوحة إلى الأمام.</span>
+        </span>
+      </label>
+    </div>
+
     <div class="modal-foot">
       <span id="settings-status">تُحفظ التغييرات تلقائياً</span>
       <button class="btn" id="settings-done" type="button">تم</button>
@@ -584,7 +599,7 @@ button, input, select { font: inherit; }
 
 <script>
 (() => {
-  const DEFAULT_SETTINGS = { theme: "dark", defaultTab: "all", autoSelectLatest: true, previewBeforeTranslate: true };
+  const DEFAULT_SETTINGS = { theme: "dark", defaultTab: "all", autoSelectLatest: true, previewBeforeTranslate: true, focusBrowserOnRun: true };
   const skillsGroup = document.getElementById("skills-group");
   const filesGroup = document.getElementById("files-group");
   const repliesGroup = document.getElementById("replies-group");
@@ -626,6 +641,7 @@ button, input, select { font: inherit; }
   const tabOptions = document.getElementById("tab-options");
   const autoSelect = document.getElementById("auto-select");
   const previewToggle = document.getElementById("preview-toggle");
+  const focusBrowserToggle = document.getElementById("focus-browser-toggle");
 
   const state = { skills: [], files: [], replies: [], active: null, completed: null, preview: null, settings: { ...DEFAULT_SETTINGS } };
   let settings = { ...DEFAULT_SETTINGS };
@@ -705,6 +721,7 @@ button, input, select { font: inherit; }
     }
     autoSelect.checked = settings.autoSelectLatest !== false;
     previewToggle.checked = settings.previewBeforeTranslate !== false;
+    focusBrowserToggle.checked = settings.focusBrowserOnRun !== false;
   };
 
   const renderTabs = () => {
@@ -1189,6 +1206,9 @@ button, input, select { font: inherit; }
   previewToggle.addEventListener("change", () =>
     saveSettings({ previewBeforeTranslate: previewToggle.checked }),
   );
+  focusBrowserToggle.addEventListener("change", () =>
+    saveSettings({ focusBrowserOnRun: focusBrowserToggle.checked }),
+  );
   previewConfirm.addEventListener("click", () => respondPreview("translate"));
   previewCancel.addEventListener("click", () => respondPreview("cancel"));
   previewCopy.addEventListener("click", copyPreviewMarkdown);
@@ -1235,6 +1255,39 @@ button, input, select { font: inherit; }
       // Ignore malformed events and wait for the next state update.
     }
   };
+  events.addEventListener("focus", (event) => {
+    let id = null;
+    try {
+      id = JSON.parse(event.data).id;
+    } catch {
+      // Ignore malformed focus requests.
+    }
+    if (!id) return;
+    try {
+      window.focus();
+    } catch {
+      // Browser refused to focus the window.
+    }
+    const report = () => {
+      fetch("/api/focus-ack", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, focused: document.hasFocus() }),
+        keepalive: true,
+      }).catch(() => {});
+    };
+    const first = document.hasFocus();
+    setTimeout(() => {
+      try {
+        window.focus();
+      } catch {
+        // Browser refused to focus the window.
+      }
+      const focused = document.hasFocus() || first;
+      if (focused) report();
+      else setTimeout(report, 120);
+    }, 60);
+  });
 })();
 </script>
 </body>
@@ -1301,6 +1354,8 @@ export class TrDashboard {
     this.skillSourceOptions = Array.isArray(options.skillSourceRoots) ? { roots: options.skillSourceRoots } : {}
     this.broadcastChain = Promise.resolve()
     this.heartbeat = null
+    this.focusRequests = new Map()
+    this.focusCounter = 0
   }
 
   async loadSettings() {
@@ -1353,9 +1408,52 @@ export class TrDashboard {
     return this.clients.size
   }
 
+  focusClients(timeoutMs = 700) {
+    const targets = [...this.clients]
+    if (targets.length === 0) return Promise.resolve(false)
+    const id = `focus-${Date.now()}-${++this.focusCounter}`
+    const payload = `event: focus\ndata: ${JSON.stringify({ id })}\n\n`
+    let sent = 0
+    for (const client of targets) {
+      try {
+        client.write(payload)
+        sent++
+      } catch {
+        this.clients.delete(client)
+      }
+    }
+    if (sent === 0) return Promise.resolve(false)
+    return new Promise((resolve) => {
+      const pending = { resolve, timer: null, remaining: sent, settled: false }
+      pending.settle = (focused) => {
+        if (pending.settled) return
+        pending.settled = true
+        clearTimeout(pending.timer)
+        this.focusRequests.delete(id)
+        resolve(focused)
+      }
+      pending.timer = setTimeout(() => pending.settle(false), timeoutMs)
+      pending.timer.unref?.()
+      this.focusRequests.set(id, pending)
+    })
+  }
+
+  settleFocusRequest(id, focused) {
+    const pending = this.focusRequests.get(id)
+    if (!pending) return false
+    if (focused) {
+      pending.settle(true)
+      return true
+    }
+    pending.remaining -= 1
+    if (pending.remaining <= 0) pending.settle(false)
+    return true
+  }
+
   async close() {
     if (this.heartbeat) clearInterval(this.heartbeat)
     this.heartbeat = null
+    for (const pending of [...this.focusRequests.values()]) pending.settle(false)
     for (const client of this.clients) {
       try {
         client.end()
@@ -1760,6 +1858,18 @@ export class TrDashboard {
         this.broadcast()
       } catch (error) {
         sendJson(response, 400, { error: error instanceof Error ? error.message : "Invalid settings" })
+      }
+      return
+    }
+    if (request.method === "POST" && url.pathname === "/api/focus-ack") {
+      try {
+        const body = await readJsonBody(request)
+        const id = typeof body.id === "string" ? body.id : ""
+        const focused = body.focused === true
+        if (id) this.settleFocusRequest(id, focused)
+        sendJson(response, 200, { ok: true })
+      } catch (error) {
+        sendJson(response, 400, { error: error instanceof Error ? error.message : "Invalid focus response" })
       }
       return
     }

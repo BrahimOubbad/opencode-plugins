@@ -90,9 +90,21 @@ async function seedArchives() {
 function connectEvents(url) {
   return new Promise((resolve, reject) => {
     const messages = []
+    const namedEvents = []
     const waiters = []
+    const eventWaiters = []
     let buffer = ""
     let responseRef = null
+    const matchesWaiter = (store, waiter) => store.slice(waiter.from).some(waiter.predicate)
+    const notify = (waitersList, store) => {
+      for (let index = waitersList.length - 1; index >= 0; index--) {
+        const waiter = waitersList[index]
+        if (!matchesWaiter(store, waiter)) continue
+        clearTimeout(waiter.timer)
+        waitersList.splice(index, 1)
+        waiter.resolve()
+      }
+    }
     const request = get(new URL("/events", url), (response) => {
       responseRef = response
       response.setEncoding("utf8")
@@ -102,40 +114,49 @@ function connectEvents(url) {
         while ((boundary = buffer.indexOf("\n\n")) >= 0) {
           const block = buffer.slice(0, boundary)
           buffer = buffer.slice(boundary + 2)
+          const eventLine = block.split("\n").find((line) => line.startsWith("event: "))
           const dataLine = block.split("\n").find((line) => line.startsWith("data: "))
           if (!dataLine) continue
+          let parsed
           try {
-            messages.push(JSON.parse(dataLine.slice(6)))
+            parsed = JSON.parse(dataLine.slice(6))
           } catch {
             continue
           }
-          for (let index = waiters.length - 1; index >= 0; index--) {
-            const waiter = waiters[index]
-            if (messages.slice(waiter.from).some(waiter.predicate)) {
-              clearTimeout(waiter.timer)
-              waiters.splice(index, 1)
-              waiter.resolve()
-            }
+          const eventName = eventLine ? eventLine.slice("event: ".length).trim() : "message"
+          if (eventName === "message") {
+            messages.push(parsed)
+            notify(waiters, messages)
+          } else {
+            namedEvents.push({ event: eventName, data: parsed })
+            notify(eventWaiters, namedEvents)
           }
         }
       })
+      const makeWaiter = (waitersList, store, predicate, from, timeout) => {
+        if (matchesWaiter(store, { from, predicate })) return Promise.resolve()
+        return new Promise((resolveWait, rejectWait) => {
+          const waiter = {
+            from,
+            predicate,
+            resolve: resolveWait,
+            timer: setTimeout(() => {
+              const index = waitersList.indexOf(waiter)
+              if (index >= 0) waitersList.splice(index, 1)
+              rejectWait(new Error("Timed out waiting for dashboard SSE event"))
+            }, timeout),
+          }
+          waitersList.push(waiter)
+        })
+      }
       resolve({
         messages,
+        events: namedEvents,
         waitFor(predicate, from = 0, timeout = 3000) {
-          if (messages.slice(from).some(predicate)) return Promise.resolve()
-          return new Promise((resolveWait, rejectWait) => {
-            const waiter = {
-              from,
-              predicate,
-              resolve: resolveWait,
-              timer: setTimeout(() => {
-                const index = waiters.indexOf(waiter)
-                if (index >= 0) waiters.splice(index, 1)
-                rejectWait(new Error("Timed out waiting for dashboard SSE state"))
-              }, timeout),
-            }
-            waiters.push(waiter)
-          })
+          return makeWaiter(waiters, messages, predicate, from, timeout)
+        },
+        waitForEvent(predicate, from = 0, timeout = 3000) {
+          return makeWaiter(eventWaiters, namedEvents, predicate, from, timeout)
         },
         close() {
           request.destroy()
@@ -170,6 +191,8 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
   assert.match(html, /id="preview-frame"/)
   assert.match(html, /id="preview-copy"/)
   assert.match(html, /id="preview-toggle"/)
+  assert.match(html, /id="focus-browser-toggle"/)
+  assert.match(html, /addEventListener\("focus"/)
   assert.match(html, /id="mode-toggle"/)
   assert.match(html, /data-view-mode="translated"/)
   assert.match(html, /data-view-mode="original"/)
@@ -188,6 +211,7 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
     defaultTab: "all",
     autoSelectLatest: true,
     previewBeforeTranslate: true,
+    focusBrowserOnRun: true,
   })
   assert.deepEqual(state.skills, [
     {
@@ -247,7 +271,12 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
   const savedResponse = await fetch(new URL("/api/settings", dashboard.url), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ theme: "light", defaultTab: "skills", autoSelectLatest: false }),
+    body: JSON.stringify({
+      theme: "light",
+      defaultTab: "skills",
+      autoSelectLatest: false,
+      focusBrowserOnRun: false,
+    }),
   })
   assert.equal(savedResponse.status, 200)
   assert.deepEqual(await savedResponse.json(), {
@@ -255,6 +284,7 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
     defaultTab: "skills",
     autoSelectLatest: false,
     previewBeforeTranslate: true,
+    focusBrowserOnRun: false,
   })
   const updatedState = await (await fetch(new URL("/api/state", dashboard.url))).json()
   assert.deepEqual(updatedState.settings, {
@@ -262,6 +292,7 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
     defaultTab: "skills",
     autoSelectLatest: false,
     previewBeforeTranslate: true,
+    focusBrowserOnRun: false,
   })
 
   const persisted = await new TrDashboard({
@@ -277,18 +308,20 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
     defaultTab: "skills",
     autoSelectLatest: false,
     previewBeforeTranslate: true,
+    focusBrowserOnRun: false,
   })
 
   const invalidResponse = await fetch(new URL("/api/settings", dashboard.url), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ theme: "neon", defaultTab: "bad", autoSelectLatest: "yes" }),
+    body: JSON.stringify({ theme: "neon", defaultTab: "bad", autoSelectLatest: "yes", focusBrowserOnRun: "yes" }),
   })
   assert.deepEqual(await invalidResponse.json(), {
     theme: "dark",
     defaultTab: "all",
     autoSelectLatest: true,
     previewBeforeTranslate: true,
+    focusBrowserOnRun: true,
   })
 })
 
@@ -326,6 +359,46 @@ test("streams loading and completion state over SSE to the open dashboard", asyn
   dashboard.fail()
   await events.waitFor((message) => message.active === null, from)
   assert.equal(dashboard.clientCount, 1)
+})
+
+test("asks the open dashboard to focus and handles acknowledgements", async (t) => {
+  const { root, skillsRoot, repliesRoot, filesRoot, settingsFile } = await seedArchives()
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const dashboard = await new TrDashboard({ skillsRoot, repliesRoot, filesRoot, settingsFile }).start()
+  t.after(() => dashboard.close())
+
+  assert.equal(await dashboard.focusClients(20), false)
+
+  const events = await connectEvents(dashboard.url)
+  t.after(() => events.close())
+  await events.waitFor((message) => Array.isArray(message.skills) && Array.isArray(message.replies))
+
+  let from = events.events.length
+  const focused = dashboard.focusClients(1000)
+  await events.waitForEvent((entry) => entry.event === "focus", from)
+  const first = events.events[from]
+  assert.equal(typeof first.data.id, "string")
+  const ack = await fetch(new URL("/api/focus-ack", dashboard.url), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: first.data.id, focused: true }),
+  })
+  assert.equal(ack.status, 200)
+  assert.equal(await focused, true)
+
+  from = events.events.length
+  const denied = dashboard.focusClients(1000)
+  await events.waitForEvent((entry) => entry.event === "focus", from)
+  const second = events.events[from]
+  const deniedAck = await fetch(new URL("/api/focus-ack", dashboard.url), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: second.data.id, focused: false }),
+  })
+  assert.equal(deniedAck.status, 200)
+  assert.equal(await denied, false)
+
+  assert.equal(await dashboard.focusClients(30), false)
 })
 
 test("shows the original preview while an active translation is loading", async (t) => {

@@ -7,6 +7,7 @@ page with syntax-highlighted code.
 ## Features
 
 - `/tr` translates the last assistant reply to Arabic, caches the translation, and appends it to local reply history.
+- `/tr <text>` translates inline Markdown text (single or multi-line) directly; `/tr --force <text>` forces re-translation.
 - `/tr path/to/file.md` (for example `/tr AGENTS.md`) translates a Markdown file relative to the current project directory or by absolute/quoted path; `/tr --force file.md` forces re-translation.
 - `/tr @skill-name` translates an installed skill folder (for example `/tr @jetpack-compose-performance`) into a multi-page Arabic HTML viewer.
 - A single browser translation center lists all translated skills and reply history in one page; selecting an item shows it in the main pane.
@@ -95,6 +96,24 @@ the process working directory). The file is translated through the same preview,
 and dashboard flow as replies and appears under **الملفات** / **الملفات المترجمة** in the dashboard.
 Use `/tr --force AGENTS.md` to re-translate it.
 
+### Translate inline text
+
+Pass text directly after `/tr`:
+
+```text
+/tr For this dashboard, "sign in" means **Google OAuth 2.0**, not a Google account password.
+```
+
+Multi-line Markdown also works, and `--force` can precede the text:
+
+```text
+/tr --force <text>
+```
+
+Use a leading `@` for skills (`/tr @skill-name`), a `.md` path or path with `/` for Markdown files,
+and a single lowercase skill-id token for bare skill names. Inline text is translated through the
+same preview, cache, archive, and dashboard flow as replies and appears in the reply history.
+
 ### Translate a skill folder
 
 Pass a skill ID with `@`:
@@ -138,8 +157,10 @@ or:
 - New translations first open a preview panel showing the original reply or pending skill files
   rendered as Markdown with file switching, **نسخ Markdown** copy-icon button, **ترجمة الآن**, and **إلغاء** before any
   model call starts.
-- The dashboard connects to the plugin with server-sent events. If it is already open, no new browser
-  window is opened; if it was closed, the next `/tr` opens it again.
+- The dashboard connects to the plugin with server-sent events. If it is already open, the next
+  `/tr` reuses that same dashboard tab and focuses its browser window when **Focus browser on run**
+  is enabled; it never opens another tab while a dashboard tab is connected. If no dashboard tab is
+  connected, `/tr` opens it.
 - The dashboard server lives only while the OpenCode plugin process is running; archived skills and
   replies remain in their archive folders.
 
@@ -153,6 +174,9 @@ Open **الإعدادات** from the top bar to manage dashboard settings:
   pane.
 - **Preview before translation**: show the original text/files and wait for confirmation before
   sending them to the model (enabled by default).
+- **Focus browser on run**: when running `/tr`, open the dashboard if no dashboard tab is
+  connected, or focus the existing dashboard window without opening a new tab (enabled by default).
+  Nothing is opened or focused when this setting is disabled.
 
 Settings are saved on the plugin side in `~/.local/share/opencode/tr-dashboard/settings.json`
 (override with `OPENCODE_TR_DASHBOARD_SETTINGS`) so they persist across random local dashboard ports

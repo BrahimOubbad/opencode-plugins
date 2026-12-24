@@ -1095,21 +1095,61 @@ export async function writeHtmlFile(html) {
   return file
 }
 
-export function openInBrowser(file) {
-  if (process.platform === "darwin") {
-    const child = spawn("open", [file], { detached: true, stdio: "ignore" })
-    child.on("error", (error) => console.error("[tm] failed to open browser:", error))
+const DASHBOARD_WINDOW_TITLE = "مركز ترجمات /tr"
+
+function spawnDetached(command, args, onError) {
+  try {
+    const child = spawn(command, args, { detached: true, stdio: "ignore" })
+    child.on("error", onError)
     child.unref()
+    return true
+  } catch (error) {
+    onError(error)
+    return false
+  }
+}
+
+export function openInBrowser(file) {
+  const logError = (error) => console.error("[tm] failed to open browser:", error)
+  if (process.platform === "darwin") {
+    spawnDetached("open", [file], logError)
     return
   }
   if (process.platform === "win32") {
-    const child = spawn("cmd", ["/c", "start", "", file], { detached: true, stdio: "ignore" })
-    child.on("error", (error) => console.error("[tm] failed to open browser:", error))
-    child.unref()
+    spawnDetached("cmd", ["/c", "start", "", file], logError)
     return
   }
-  const child = spawn("xdg-open", [file], { detached: true, stdio: "ignore" })
-  child.on("error", (error) => console.error("[tm] failed to open browser:", error))
-  child.unref()
+  spawnDetached("xdg-open", [file], logError)
+}
+
+export function focusBrowserWindow(title = DASHBOARD_WINDOW_TITLE) {
+  const ignoreError = () => {}
+  if (process.platform === "darwin") {
+    const script = [
+      'tell application "System Events"',
+      'repeat with browserName in {"Google Chrome", "Safari", "Firefox", "Arc", "Microsoft Edge", "Brave Browser", "Chromium"}',
+      "if exists process browserName then",
+      "set frontmost of process browserName to true",
+      "return",
+      "end if",
+      "end repeat",
+      "end tell",
+    ].join("\n")
+    spawnDetached("osascript", ["-e", script], ignoreError)
+    return
+  }
+  if (process.platform === "win32") {
+    const command = `$ws = New-Object -ComObject WScript.Shell; $ws.AppActivate('مركز ترجمات') | Out-Null`
+    spawnDetached("powershell", ["-NoProfile", "-NonInteractive", "-Command", command], ignoreError)
+    return
+  }
+  const fallback = () => {
+    spawnDetached(
+      "xdotool",
+      ["search", "--onlyvisible", "--name", title, "windowactivate", "--sync"],
+      ignoreError,
+    )
+  }
+  spawnDetached("wmctrl", ["-a", title], fallback)
 }
 

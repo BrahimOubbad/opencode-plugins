@@ -59,6 +59,28 @@ test("parses reply and skill arguments including force", () => {
   assert.deepEqual(parseTrArguments("--force"), { mode: "reply", force: true })
   assert.throws(() => parseTrArguments("@foo bar"), /Usage: \/tr/)
   assert.throws(() => parseTrArguments("@../bad"), /Invalid skill name/)
+
+  const inline = [
+    'For this dashboard, "sign in" means **Google OAuth 2.0**, not a Google account password.',
+    "",
+    "1. **OAuth sign-in (user authorization)**",
+    "   - Run `npm run auth` and approve the `adwords` scope.",
+  ].join("\n")
+  assert.deepEqual(parseTrArguments(`  ${inline}  `), { mode: "text", text: inline, force: false })
+  assert.deepEqual(parseTrArguments(`--force ${inline}`), { mode: "text", text: inline, force: true })
+  assert.deepEqual(parseTrArguments("hello"), { mode: "skill", skillId: "hello", force: false })
+  assert.deepEqual(parseTrArguments("hello --force"), {
+    mode: "skill",
+    skillId: "hello",
+    force: true,
+  })
+  assert.deepEqual(parseTrArguments("Hello world"), { mode: "text", text: "Hello world", force: false })
+  assert.deepEqual(parseTrArguments('"hello"'), { mode: "text", text: '"hello"', force: false })
+  assert.deepEqual(parseTrArguments('"quoted text"'), {
+    mode: "text",
+    text: '"quoted text"',
+    force: false,
+  })
 })
 
 test("resolves a skill directory and collects only markdown files", async (t) => {

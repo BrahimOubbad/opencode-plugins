@@ -24,8 +24,8 @@ self-contained with its own `package.json`, lockfile, tests, and runtime depende
 ## `/tr` architecture (`plugins/tr/`)
 
 - `tui.tsx`: OpenCode TUI command `/tr` (aliases `/tm`, `/ar`, `arguments: true`). Routes to reply
-  translation, skill translation, Markdown file translation (`/tr AGENTS.md`), or shows a usage
-  error for invalid arguments; starts the local dashboard lazily and opens the browser only when
+  translation, inline Markdown text translation (`/tr <text>`), skill translation, Markdown file
+  translation (`/tr AGENTS.md`), or shows a usage error for invalid arguments; starts the local dashboard lazily and opens the browser only when
   `dashboard.clientCount === 0`.
 - `lib.js`: Markdown renderer, Shiki highlighting (`github-dark-default`), rainbow brackets and
   variables, variable click highlighting, `buildHtml` single-page output, copy-icon SVG constants,
