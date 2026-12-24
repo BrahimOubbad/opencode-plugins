@@ -201,3 +201,102 @@ test("re-translates when the archived reply code block no longer matches the sou
   )
   assert.ok(!second.translated.includes("val answer = 99"))
 })
+
+test("records reply and clipboard usage in one archive and accumulates sessions", async (t) => {
+  const archiveRoot = await createTempDir(t)
+  const translate = fakeTranslator()
+  const options = { markdown, archiveRoot, translate, retryDelayMs: 0 }
+
+  const first = await translateReplyWithCache({
+    ...options,
+    session: { id: "ses_first", title: "First session" },
+  })
+  let history = JSON.parse(await readFile(first.historyFile, "utf8"))
+  assert.equal(history.entries.length, 1)
+  assert.deepEqual(history.entries[0].types, ["reply"])
+  assert.deepEqual(history.entries[0].sessions, [{ id: "ses_first", title: "First session" }])
+
+  const second = await translateReplyWithCache({
+    ...options,
+    session: { id: "ses_second", title: "Second session" },
+  })
+  assert.equal(second.cached, true)
+  assert.equal(translate.calls.length, 1)
+  history = JSON.parse(await readFile(second.historyFile, "utf8"))
+  assert.equal(history.entries.length, 1)
+  assert.deepEqual(history.entries[0].types, ["reply"])
+  assert.deepEqual(history.entries[0].sessions, [
+    { id: "ses_first", title: "First session" },
+    { id: "ses_second", title: "Second session" },
+  ])
+
+  const asClipboard = await translateReplyWithCache({
+    ...options,
+    type: "clipboard",
+    session: { id: "ses_ignored", title: "Ignored" },
+  })
+  assert.equal(asClipboard.cached, true)
+  assert.equal(translate.calls.length, 1)
+  history = JSON.parse(await readFile(asClipboard.historyFile, "utf8"))
+  assert.equal(history.entries.length, 1)
+  assert.deepEqual(history.entries[0].types, ["reply", "clipboard"])
+  assert.deepEqual(history.entries[0].sessions, [
+    { id: "ses_first", title: "First session" },
+    { id: "ses_second", title: "Second session" },
+  ])
+
+  const clipboardOnly = await translateReplyWithCache({
+    markdown: "# Clipboard note\n\nTranslate **this** text.",
+    archiveRoot,
+    translate,
+    type: "clipboard",
+    session: { id: "ses_ignored", title: "Ignored" },
+    retryDelayMs: 0,
+  })
+  history = JSON.parse(await readFile(clipboardOnly.historyFile, "utf8"))
+  assert.equal(history.entries.length, 2)
+  assert.deepEqual(history.entries[0].types, ["clipboard"])
+  assert.deepEqual(history.entries[0].sessions, [])
+})
+
+test("treats legacy history entries as replies and adds sessions when reopened", async (t) => {
+  const archiveRoot = await createTempDir(t)
+  const translate = fakeTranslator()
+  const first = await translateReplyWithCache({ markdown, archiveRoot, translate, retryDelayMs: 0 })
+  const history = JSON.parse(await readFile(first.historyFile, "utf8"))
+  delete history.entries[0].types
+  delete history.entries[0].sessions
+  await writeFile(first.historyFile, `${JSON.stringify(history, null, 2)}\n`, "utf8")
+
+  const reopened = await translateReplyWithCache({
+    markdown,
+    archiveRoot,
+    translate,
+    session: { id: "abcdef123456", title: "" },
+    retryDelayMs: 0,
+  })
+  assert.equal(reopened.cached, true)
+  let updated = JSON.parse(await readFile(reopened.historyFile, "utf8"))
+  assert.deepEqual(updated.entries[0].types, ["reply"])
+  assert.deepEqual(updated.entries[0].sessions, [{ id: "abcdef123456", title: "abcdef12" }])
+
+  const titled = await translateReplyWithCache({
+    markdown,
+    archiveRoot,
+    translate,
+    session: { id: "abcdef123456", title: "Real title" },
+    retryDelayMs: 0,
+  })
+  updated = JSON.parse(await readFile(titled.historyFile, "utf8"))
+  assert.deepEqual(updated.entries[0].sessions, [{ id: "abcdef123456", title: "Real title" }])
+
+  const titleUnavailable = await translateReplyWithCache({
+    markdown,
+    archiveRoot,
+    translate,
+    session: { id: "abcdef123456", title: "" },
+    retryDelayMs: 0,
+  })
+  updated = JSON.parse(await readFile(titleUnavailable.historyFile, "utf8"))
+  assert.deepEqual(updated.entries[0].sessions, [{ id: "abcdef123456", title: "Real title" }])
+})

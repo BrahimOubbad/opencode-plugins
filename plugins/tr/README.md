@@ -6,11 +6,11 @@ page with syntax-highlighted code.
 
 ## Features
 
-- `/tr` translates the last assistant reply to Arabic, caches the translation, and appends it to local reply history.
-- `/tr <text>` translates inline Markdown text (single or multi-line) directly; `/tr --force <text>` forces re-translation.
+- `/tr` translates the last assistant reply to Arabic, records the originating OpenCode session, caches the translation, and appends it to local reply history.
+- `/tr <text>` translates inline Markdown text (single or multi-line) directly and files it under **الحافظة** (Clipboard); `/tr --force <text>` forces re-translation.
 - `/tr path/to/file.md` (for example `/tr AGENTS.md`) translates a Markdown file relative to the current project directory or by absolute/quoted path; `/tr --force file.md` forces re-translation.
 - `/tr @skill-name` translates an installed skill folder (for example `/tr @jetpack-compose-performance`) into a multi-page Arabic HTML viewer.
-- A single browser translation center lists all translated skills and reply history in one page; selecting an item shows it in the main pane.
+- A single browser translation center lists all translated skills, Markdown files, replies, sessions, and clipboard text in one page; selecting an item shows it in the main pane.
 - Each translation has a **الترجمة / الأصل** toggle in the toolbar to preview either the translated page or the original Markdown source.
 - Translation loading progress appears in the same open browser dashboard window, keeping the original Markdown preview visible while the model translates. While the dashboard is connected, later translations update it without opening new windows.
 - Before a new translation is sent to the model, the dashboard shows a preview of the original reply text or the skill files that still need translation, with **ترجمة الآن** and **إلغاء** actions. Cached content skips the preview step.
@@ -112,7 +112,10 @@ Multi-line Markdown also works, and `--force` can precede the text:
 
 Use a leading `@` for skills (`/tr @skill-name`), a `.md` path or path with `/` for Markdown files,
 and a single lowercase skill-id token for bare skill names. Inline text is translated through the
-same preview, cache, archive, and dashboard flow as replies and appears in the reply history.
+same preview, cache, archive, and dashboard flow as replies and appears under **الحافظة**
+(Clipboard) rather than in reply history or sessions. If the same Markdown is translated both as a
+last reply and as inline text, it appears in both categories while sharing one archived
+translation.
 
 ### Translate a skill folder
 
@@ -143,10 +146,14 @@ or:
 
 `/tr` opens a single local dashboard page served on `127.0.0.1` by the plugin:
 
-- IDE-style workspace with a top bar, **All / Skills / Files / Reply history** tabs, search, grouped history
-  by date, and breadcrumbs over the content pane.
-- Sidebar with **all translated skills**, **translated Markdown files**, and **reply translation history** using translated previews.
-- Main pane displays the selected skill viewer or translated reply page. Both include a **نسخ Markdown** copy-icon button that copies the current page's Markdown.
+- IDE-style workspace with a top bar, **الكل / الجلسات / سجل الردود / الحافظة / المهارات / الملفات**
+  tabs, search, grouped reply and clipboard history by date, and breadcrumbs over the content pane.
+- Sidebar with **الجلسات** (sessions that have translated replies), **all translated skills**,
+  **translated Markdown files**, **reply translation history**, and **الحافظة** (inline text),
+  using translated previews.
+- Selecting a session shows its translated replies as cards; opening a reply keeps a breadcrumb
+  back to the session. Replies translated before session tracking are grouped under **بدون جلسة**.
+- Main pane displays the selected skill viewer, reply page, or clipboard translation. All include a **نسخ Markdown** copy-icon button that copies the current page's Markdown.
 - Toolbar **الترجمة / الأصل** switch previews either the translated page or the original archived
   Markdown source. If an older archive has no saved source, the original button is disabled.
 - New reply translations archive `source.md`; skill archives keep original Markdown under
@@ -169,7 +176,7 @@ or:
 Open **الإعدادات** from the top bar to manage dashboard settings:
 
 - **Theme**: dark, light, or system.
-- **Default tab**: All, Skills, or Reply history.
+- **Default tab**: All, Sessions, Reply history, Clipboard, Skills, or Files.
 - **Auto-select latest translation**: automatically open a newly completed translation in the content
   pane.
 - **Preview before translation**: show the original text/files and wait for confirmation before
@@ -196,8 +203,10 @@ Translated assistant replies are stored under:
 
 Repeated `/tr` runs reuse the cached translation when the extracted reply markdown and translation
 model match. `history.json` keeps up to 50 recent translations with a short source preview, source
-hash, model, and first/last-opened timestamps. If a cached translation's code block no longer matches
-the source, the reply is translated again. Override the archive root with
+hash, model, usage `types` (`reply` and/or `clipboard`), `sessions` (`{ id, title }` snapshots
+accumulated for reply translations), and first/last-opened timestamps. Legacy entries without those
+fields are treated as replies with no session. If a cached translation's code block no longer
+matches the source, the reply is translated again. Override the archive root with
 `OPENCODE_TR_REPLY_ARCHIVE_ROOT` if needed.
 
 ## Markdown file archive

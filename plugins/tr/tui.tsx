@@ -310,6 +310,7 @@ export default {
 
               const inlineText = command.mode === "text"
               let markdown: string
+              let session = null
               if (inlineText) {
                 markdown = command.text
               } else {
@@ -321,12 +322,23 @@ export default {
                   return
                 }
 
-                const contextResponse = await context.client.session.context({ sessionID })
+                const [contextResponse, sessionResponse] = await Promise.all([
+                  context.client.session.context({ sessionID }),
+                  Promise.resolve()
+                    .then(() => context.client.session.get({ sessionID }))
+                    .catch(() => null),
+                ])
                 const messages = Array.isArray(contextResponse) ? contextResponse : contextResponse?.data ?? []
                 markdown = extractLastAssistantMarkdown(messages)
                 if (!markdown) throw new Error("No assistant reply with text found in this session")
+                const sessionInfo = sessionResponse?.data ?? sessionResponse
+                session = {
+                  id: sessionID,
+                  title: typeof sessionInfo?.title === "string" ? sessionInfo.title : "",
+                }
               }
 
+              const jobKind = inlineText ? "clipboard" : "reply"
               const jobTitle = inlineText ? "/tr text" : "/tr"
               const jobMessage = inlineText ? "جاري ترجمة النص…" : "جاري ترجمة آخر رد…"
               dashboard = await getDashboard()
@@ -337,7 +349,7 @@ export default {
                 if (jobStarted) return
                 jobStarted = true
                 dashboard.begin({
-                  kind: "reply",
+                  kind: jobKind,
                   id: null,
                   title: jobTitle,
                   message: jobMessage,
@@ -349,6 +361,8 @@ export default {
                 markdown,
                 client: context.client,
                 force: command.force,
+                type: inlineText ? "clipboard" : "reply",
+                session,
                 confirmPreview: previewEnabled
                   ? async (preview) => {
                       setStatus("/tr preview")
@@ -377,7 +391,7 @@ export default {
                 context.ui.toast.show({ message: "تم إلغاء الترجمة", variant: "info", duration: 2000 })
                 return
               }
-              dashboard.finish({ kind: "reply", id: result.sourceHash })
+              dashboard.finish({ kind: jobKind, id: result.sourceHash })
               if (result.cached && !command.force) {
                 context.ui.toast.show({
                   title: "/tr cached",

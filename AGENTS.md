@@ -24,7 +24,8 @@ self-contained with its own `package.json`, lockfile, tests, and runtime depende
 ## `/tr` architecture (`plugins/tr/`)
 
 - `tui.tsx`: OpenCode TUI command `/tr` (aliases `/tm`, `/ar`, `arguments: true`). Routes to reply
-  translation, inline Markdown text translation (`/tr <text>`), skill translation, Markdown file
+  translation (records the current session id and title), inline Markdown text translation
+  (`/tr <text>`, tagged `clipboard`), skill translation, Markdown file
   translation (`/tr AGENTS.md`), or shows a usage error for invalid arguments; starts the local dashboard lazily and opens the browser only when
   `dashboard.clientCount === 0`.
 - `lib.js`: Markdown renderer, Shiki highlighting (`github-dark-default`), rainbow brackets and
@@ -35,12 +36,16 @@ self-contained with its own `package.json`, lockfile, tests, and runtime depende
   `writeSkillHtmlFile`.
 - `file.js`: resolves `.md` paths against OpenCode location/project base directories, archives
   translated Markdown files under `tr-files/`, preview callback support, file history.
-- `reply.js`: reply translation cache/history, `source.md` archival, preview callback support.
+- `reply.js`: reply translation cache/history, `source.md` archival, preview callback support,
+  additive history `types` (`reply`/`clipboard`) and `sessions` (`{id,title}`) tracking; legacy
+  untagged entries count as replies without a session.
 - `dashboard.js`: embedded dashboard HTML/CSS/JS and local HTTP server on `127.0.0.1` ephemeral port.
   Routes include `/`, `/events` (SSE state), `/api/state`, `/api/settings`, `/api/preview` (confirm/
   cancel), `/api/preview/page`, `/api/preview/markdown`, `/api/active/original`,
   `/content/skill/<id>[/original]`, `/content/reply/<hash>[/original]`, and
-  `/content/file/<hash>[/original]`.
+  `/content/file/<hash>[/original]`. State exposes `sessions` grouped from reply history and a
+  separate `clipboard` list; the dashboard has `sessions` and `clipboard` tabs (clips use the reply
+  content route).
 - `TRANSLATION_MODEL` in `lib.js` is `providerID: "opencode-go"`, `id: "deepseek-v4.1-flash"`;
   update README requirements if changed.
 
@@ -68,6 +73,11 @@ self-contained with its own `package.json`, lockfile, tests, and runtime depende
   `OPENCODE_TR_DASHBOARD_SETTINGS`. Settings persist server-side because dashboard ports are random;
   do not move them to `localStorage`. Changing archive manifest semantics requires bumping
   `ARCHIVE_VERSION`/`REPLY_ARCHIVE_VERSION` (and `FILE_ARCHIVE_VERSION` in `file.js`).
+- **Reply categories & sessions:** reply history entries keep `types` (`reply`/`clipboard`) and
+  `sessions` (`{id,title}` snapshots). Legacy entries without `types` are replies without a session
+  (shown under `بدون جلسة`); reopening a cached entry adds the current session without duplicating
+  the archive. Session grouping is derived from the existing 50-entry reply history, not a separate
+  archive. Inline text has no session and lives under **الحافظة**.
 - **Offline output:** generated pages must not load CDN/network assets. Skill archives store original
   Markdown under `sources/`; replies and Markdown files store `source.md` so the **الترجمة / الأصل**
   toggle works offline. Older archives without saved sources fall back to the installed skill or

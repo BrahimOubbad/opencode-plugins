@@ -8,6 +8,9 @@ import { TrDashboard } from "../dashboard.js"
 
 const replyHash = "a".repeat(64)
 const fileHash = "b".repeat(64)
+const sessionReplyHash = "c".repeat(64)
+const clipboardHash = "d".repeat(64)
+const sharedHash = "e".repeat(64)
 
 async function seedArchives() {
   const root = await mkdtemp(join(tmpdir(), "opencode-tr-dashboard-seed-"))
@@ -34,6 +37,16 @@ async function seedArchives() {
   await writeFile(join(skillDir, "sources", "references", "layouts.md"), "# Original layouts\n", "utf8")
   await mkdir(join(repliesRoot, replyHash), { recursive: true })
   await writeFile(
+    join(repliesRoot, replyHash, "translation.md"),
+    "# رد مترجم\n\n```kotlin\nval count = 1\n```\n",
+    "utf8",
+  )
+  await writeFile(
+    join(repliesRoot, replyHash, "source.md"),
+    "# Original reply\n\nOriginal body with `code`.\n",
+    "utf8",
+  )
+  await writeFile(
     join(repliesRoot, "history.json"),
     JSON.stringify({
       version: 1,
@@ -44,20 +57,42 @@ async function seedArchives() {
           translatedAt: "2026-12-23T13:00:00.000Z",
           lastOpenedAt: "2026-12-23T13:05:00.000Z",
         },
+        {
+          sourceHash: sessionReplyHash,
+          preview: "Session reply preview",
+          translatedAt: "2026-12-23T15:00:00.000Z",
+          lastOpenedAt: "2026-12-23T15:10:00.000Z",
+          types: ["reply"],
+          sessions: [{ id: "ses_video", title: "Video editor session" }],
+        },
+        {
+          sourceHash: sharedHash,
+          preview: "Shared preview",
+          translatedAt: "2026-12-23T16:00:00.000Z",
+          lastOpenedAt: "2026-12-23T16:20:00.000Z",
+          types: ["reply", "clipboard"],
+          sessions: [{ id: "ses_shared", title: "Shared session" }],
+        },
+        {
+          sourceHash: clipboardHash,
+          preview: "Clipboard preview",
+          translatedAt: "2026-12-23T17:00:00.000Z",
+          lastOpenedAt: "2026-12-23T17:30:00.000Z",
+          types: ["clipboard"],
+        },
       ],
     }),
     "utf8",
   )
-  await writeFile(
-    join(repliesRoot, replyHash, "translation.md"),
-    "# رد مترجم\n\n```kotlin\nval count = 1\n```\n",
-    "utf8",
-  )
-  await writeFile(
-    join(repliesRoot, replyHash, "source.md"),
-    "# Original reply\n\nOriginal body with `code`.\n",
-    "utf8",
-  )
+  for (const [hash, translated, source] of [
+    [sessionReplyHash, "# رد الجلسة\n\nنص.\n", "# Session reply\n"],
+    [sharedHash, "# رد مشترك\n\nنص مشترك.\n", "# Shared reply\n"],
+    [clipboardHash, "# نص الحافظة\n\nنص.\n", "# Clipboard text\n"],
+  ]) {
+    await mkdir(join(repliesRoot, hash), { recursive: true })
+    await writeFile(join(repliesRoot, hash, "translation.md"), translated, "utf8")
+    await writeFile(join(repliesRoot, hash, "source.md"), source, "utf8")
+  }
   await mkdir(join(filesRoot, fileHash), { recursive: true })
   await writeFile(
     join(filesRoot, "history.json"),
@@ -183,7 +218,17 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
   assert.match(html, /id="skills-list"/)
   assert.match(html, /id="files-list"/)
   assert.match(html, /id="replies-list"/)
+  assert.match(html, /id="sessions-list"/)
+  assert.match(html, /id="clipboard-list"/)
+  assert.match(html, /id="session-panel"/)
+  assert.match(html, /data-tab="sessions"/)
+  assert.match(html, /data-tab="clipboard"/)
   assert.match(html, /data-tab="files"/)
+  assert.match(html, /data-tab-value="sessions"/)
+  assert.match(html, /data-tab-value="clipboard"/)
+  assert.match(html, /data-tab-value="all">الكل/)
+  assert.match(html, /data-tab="sessions"[^>]*>الجلسات/)
+  assert.match(html, /data-tab="clipboard"[^>]*>الحافظة/)
   assert.match(html, /id="settings-modal"/)
   assert.match(html, /id="theme-options"/)
   assert.match(html, /id="tab-options"/)
@@ -225,10 +270,43 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
   assert.equal(state.files[0].sourceHash, fileHash)
   assert.equal(state.files[0].name, "AGENTS.md")
   assert.equal(state.files[0].hasOriginal, true)
-  assert.equal(state.replies.length, 1)
+  assert.equal(state.replies.length, 3)
   assert.equal(state.replies[0].sourceHash, replyHash)
   assert.equal(state.replies[0].hasOriginal, true)
+  assert.deepEqual(state.replies[0].types, ["reply"])
+  assert.deepEqual(state.replies[0].sessions, [])
   assert.match(state.replies[0].preview, /رد مترجم/)
+  assert.equal(state.replies[1].sourceHash, sessionReplyHash)
+  assert.deepEqual(state.replies[1].sessions, [{ id: "ses_video", title: "Video editor session" }])
+  assert.equal(state.replies[2].sourceHash, sharedHash)
+  assert.deepEqual(state.replies[2].types, ["reply", "clipboard"])
+  assert.deepEqual(state.replies[2].sessions, [{ id: "ses_shared", title: "Shared session" }])
+  assert.equal(state.clipboard.length, 2)
+  assert.equal(state.clipboard[0].sourceHash, sharedHash)
+  assert.deepEqual(state.clipboard[0].types, ["reply", "clipboard"])
+  assert.equal(state.clipboard[0].sessions, undefined)
+  assert.equal(state.clipboard[1].sourceHash, clipboardHash)
+  assert.deepEqual(state.clipboard[1].types, ["clipboard"])
+  assert.deepEqual(state.sessions, [
+    {
+      id: "ses_shared",
+      title: "Shared session",
+      count: 1,
+      lastActivity: "2026-12-23T16:20:00.000Z",
+    },
+    {
+      id: "ses_video",
+      title: "Video editor session",
+      count: 1,
+      lastActivity: "2026-12-23T15:10:00.000Z",
+    },
+    {
+      id: null,
+      title: "بدون جلسة",
+      count: 1,
+      lastActivity: "2026-12-23T13:05:00.000Z",
+    },
+  ])
 
   const fileResponse = await fetch(new URL(`/content/file/${fileHash}`, dashboard.url))
   assert.equal(fileResponse.status, 200)
@@ -323,6 +401,15 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
     previewBeforeTranslate: true,
     focusBrowserOnRun: true,
   })
+  for (const tab of ["sessions", "clipboard", "replies"]) {
+    const tabResponse = await fetch(new URL("/api/settings", dashboard.url), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ defaultTab: tab }),
+    })
+    assert.equal(tabResponse.status, 200)
+    assert.equal((await tabResponse.json()).defaultTab, tab)
+  }
 })
 
 test("streams loading and completion state over SSE to the open dashboard", async (t) => {

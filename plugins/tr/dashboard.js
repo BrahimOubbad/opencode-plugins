@@ -22,7 +22,7 @@ import { defaultFileArchiveRoot } from "./file.js"
 const SKILL_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const SOURCE_HASH_PATTERN = /^[a-f0-9]{64}$/
 const THEMES = new Set(["dark", "light", "system"])
-const TABS = new Set(["all", "skills", "files", "replies"])
+const TABS = new Set(["all", "sessions", "skills", "files", "replies", "clipboard"])
 const DEFAULT_SETTINGS = Object.freeze({
   theme: "dark",
   defaultTab: "all",
@@ -263,6 +263,8 @@ button, input, select { font: inherit; }
 }
 .crumb { color: var(--muted); font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .crumb strong { color: var(--soft); }
+.crumb-link { border: 0; background: transparent; color: var(--accent); padding: 0; cursor: pointer; font: inherit; }
+.crumb-link:hover { text-decoration: underline; }
 .toolbar-actions { margin-inline-start: auto; display: flex; align-items: center; gap: 8px; }
 .toolbar .segment { padding: 2px; }
 .toolbar .segment button { padding: 4px 10px; font-size: 12px; }
@@ -389,6 +391,16 @@ button, input, select { font: inherit; }
 .empty-state[hidden] { display: none; }
 .empty-state h1 { margin: 0 0 8px; color: var(--text-strong); font-size: 26px; }
 .empty-state p { margin: 0; max-width: 470px; }
+.session-panel { flex: 1; min-height: 0; overflow: auto; padding: 22px 24px; }
+.session-panel[hidden] { display: none; }
+.session-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+.session-head h2 { margin: 0; color: var(--text-strong); font-size: 20px; direction: auto; }
+.session-head span { color: var(--muted); font-size: 12px; }
+.session-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.session-card { display: flex; flex-direction: column; gap: 6px; text-align: start; border: 1px solid var(--border); background: var(--panel); color: var(--soft); border-radius: 10px; padding: 12px 13px; cursor: pointer; }
+.session-card:hover { border-color: var(--accent-border); background: var(--hover); color: var(--text-strong); }
+.session-card-preview { font-size: 13px; line-height: 1.6; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; direction: auto; }
+.session-card-meta { font-size: 11px; color: var(--muted); }
 #content-frame { flex: 1; width: 100%; min-height: 0; border: 0; background: var(--bg); }
 #content-frame[hidden] { display: none; }
 .modal-backdrop {
@@ -456,9 +468,11 @@ button, input, select { font: inherit; }
     <div class="brand"><span class="brand-mark">/tr</span><span class="brand-ar">مركز الترجمات</span></div>
     <nav class="tabs" aria-label="تصفية المحتوى">
       <button class="tab active" data-tab="all" type="button">الكل</button>
+      <button class="tab" data-tab="sessions" type="button">الجلسات</button>
+      <button class="tab" data-tab="replies" type="button">سجل الردود</button>
+      <button class="tab" data-tab="clipboard" type="button">الحافظة</button>
       <button class="tab" data-tab="skills" type="button">المهارات</button>
       <button class="tab" data-tab="files" type="button">الملفات</button>
-      <button class="tab" data-tab="replies" type="button">سجل الردود</button>
     </nav>
     <div class="top-actions">
       <label class="search"><span>⌕</span><input id="search-input" placeholder="ابحث في الترجمات…"></label>
@@ -468,6 +482,10 @@ button, input, select { font: inherit; }
 
   <div class="workspace">
     <aside class="sidebar">
+      <div class="side-group" id="sessions-group" hidden>
+        <div class="section-title"><span>الجلسات</span><span class="count" id="sessions-count">0</span></div>
+        <div id="sessions-list"></div>
+      </div>
       <div class="side-group" id="skills-group">
         <div class="section-title"><span>المهارات المترجمة</span><span class="count" id="skills-count">0</span></div>
         <div id="skills-list"></div>
@@ -479,6 +497,10 @@ button, input, select { font: inherit; }
       <div class="side-group" id="replies-group">
         <div class="section-title"><span>سجل الردود</span><span class="count" id="replies-count">0</span></div>
         <div id="replies-list"></div>
+      </div>
+      <div class="side-group" id="clipboard-group">
+        <div class="section-title"><span>الحافظة</span><span class="count" id="clipboard-count">0</span></div>
+        <div id="clipboard-list"></div>
       </div>
     </aside>
 
@@ -525,6 +547,13 @@ button, input, select { font: inherit; }
           <h1>مركز ترجمات /tr</h1>
           <p>اختر مهارة أو رداً مترجماً من القائمة لعرضه هنا. تظهر حالة الترجمة الجارية في هذه النافذة أيضاً.</p>
         </div>
+        <section class="session-panel" id="session-panel" hidden aria-label="ترجمات الجلسة">
+          <div class="session-head">
+            <h2 id="session-title"></h2>
+            <span id="session-meta"></span>
+          </div>
+          <div class="session-cards" id="session-cards"></div>
+        </section>
         <iframe id="content-frame" title="محتوى الترجمة" hidden></iframe>
       </div>
     </main>
@@ -553,9 +582,11 @@ button, input, select { font: inherit; }
       <span class="setting-title">التبويب الافتراضي</span>
       <div class="segment" id="tab-options">
         <button type="button" data-tab-value="all">الكل</button>
+        <button type="button" data-tab-value="sessions">الجلسات</button>
+        <button type="button" data-tab-value="replies">سجل الردود</button>
+        <button type="button" data-tab-value="clipboard">الحافظة</button>
         <button type="button" data-tab-value="skills">المهارات</button>
         <button type="button" data-tab-value="files">الملفات</button>
-        <button type="button" data-tab-value="replies">سجل الردود</button>
       </div>
       <p class="setting-help">التصنيف الذي يظهر عند فتح لوحة التحكم.</p>
     </div>
@@ -600,15 +631,21 @@ button, input, select { font: inherit; }
 <script>
 (() => {
   const DEFAULT_SETTINGS = { theme: "dark", defaultTab: "all", autoSelectLatest: true, previewBeforeTranslate: true, focusBrowserOnRun: true };
+  const sessionsGroup = document.getElementById("sessions-group");
   const skillsGroup = document.getElementById("skills-group");
   const filesGroup = document.getElementById("files-group");
   const repliesGroup = document.getElementById("replies-group");
+  const clipboardGroup = document.getElementById("clipboard-group");
+  const sessionsList = document.getElementById("sessions-list");
   const skillsList = document.getElementById("skills-list");
   const filesList = document.getElementById("files-list");
   const repliesList = document.getElementById("replies-list");
+  const clipboardList = document.getElementById("clipboard-list");
+  const sessionsCount = document.getElementById("sessions-count");
   const skillsCount = document.getElementById("skills-count");
   const filesCount = document.getElementById("files-count");
   const repliesCount = document.getElementById("replies-count");
+  const clipboardCount = document.getElementById("clipboard-count");
   const searchInput = document.getElementById("search-input");
   const tabs = Array.from(document.querySelectorAll(".tab"));
   const crumb = document.getElementById("crumb");
@@ -620,6 +657,10 @@ button, input, select { font: inherit; }
   const loadingTrack = document.getElementById("loading-track");
   const loadingFill = document.getElementById("loading-fill");
   const emptyState = document.getElementById("empty-state");
+  const sessionPanel = document.getElementById("session-panel");
+  const sessionTitleEl = document.getElementById("session-title");
+  const sessionMetaEl = document.getElementById("session-meta");
+  const sessionCardsEl = document.getElementById("session-cards");
   const frame = document.getElementById("content-frame");
   const previewPanel = document.getElementById("preview-panel");
   const previewTitle = document.getElementById("preview-title");
@@ -643,11 +684,12 @@ button, input, select { font: inherit; }
   const previewToggle = document.getElementById("preview-toggle");
   const focusBrowserToggle = document.getElementById("focus-browser-toggle");
 
-  const state = { skills: [], files: [], replies: [], active: null, completed: null, preview: null, settings: { ...DEFAULT_SETTINGS } };
+  const state = { skills: [], files: [], replies: [], clipboard: [], sessions: [], active: null, completed: null, preview: null, settings: { ...DEFAULT_SETTINGS } };
   let settings = { ...DEFAULT_SETTINGS };
   let currentTab = DEFAULT_SETTINGS.defaultTab;
   let searchQuery = "";
   let selected = null;
+  let selectedSessionKey = null;
   let viewMode = "translated";
   let lastCompletedKey = null;
   let initialized = false;
@@ -697,13 +739,44 @@ button, input, select { font: inherit; }
   const has = (kind, id) => {
     if (kind === "skill") return state.skills.some((skill) => skill.id === id);
     if (kind === "file") return state.files.some((file) => file.sourceHash === id);
+    if (kind === "clipboard") return state.clipboard.some((item) => item.sourceHash === id);
     return state.replies.some((reply) => reply.sourceHash === id);
   };
 
   const hasOriginal = (kind, id) => {
     if (kind === "skill") return state.skills.some((skill) => skill.id === id && skill.hasOriginal);
     if (kind === "file") return state.files.some((file) => file.sourceHash === id && file.hasOriginal);
+    if (kind === "clipboard") return state.clipboard.some((item) => item.sourceHash === id && item.hasOriginal);
     return state.replies.some((reply) => reply.sourceHash === id && reply.hasOriginal);
+  };
+
+  const LEGACY_SESSION_KEY = "__legacy__";
+  const sessionKey = (session) =>
+    session && typeof session.id === "string" && session.id ? session.id : LEGACY_SESSION_KEY;
+  const sessionTitle = (session) => {
+    if (!session) return "بدون جلسة";
+    if (typeof session.title === "string" && session.title.trim()) return session.title.trim();
+    if (typeof session.id === "string" && session.id) return session.id.slice(0, 8);
+    return "بدون جلسة";
+  };
+  const replySessions = (reply) => (Array.isArray(reply && reply.sessions) ? reply.sessions : []);
+  const replyInSession = (reply, session) => {
+    const key = sessionKey(session);
+    const sessions = replySessions(reply);
+    if (key === LEGACY_SESSION_KEY) return sessions.length === 0;
+    return sessions.some((item) => item && item.id === key);
+  };
+  const replySessionLabel = (reply) => {
+    const sessions = replySessions(reply);
+    if (sessions.length === 0) return "بدون جلسة";
+    return sessions
+      .map((item) => {
+        if (!item) return "";
+        if (typeof item.title === "string" && item.title.trim()) return item.title.trim();
+        return typeof item.id === "string" ? item.id.slice(0, 8) : "";
+      })
+      .filter(Boolean)
+      .join("، ");
   };
 
   const applySettings = (next) => {
@@ -751,14 +824,87 @@ button, input, select { font: inherit; }
     return button;
   };
 
+  const renderDatedList = ({
+    container,
+    countEl,
+    allItems,
+    visibleItems,
+    emptyWhenNone,
+    icon,
+    kind,
+    metaFor,
+  }) => {
+    countEl.textContent = String(visibleItems.length);
+    container.replaceChildren();
+    if (visibleItems.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "empty-list";
+      empty.textContent = allItems.length === 0 ? emptyWhenNone : "لا توجد نتائج مطابقة";
+      container.append(empty);
+      return;
+    }
+    let lastDay = null;
+    for (const item of visibleItems) {
+      const stamp = item.lastOpenedAt || item.translatedAt;
+      const key = dayKey(stamp);
+      if (key !== lastDay) {
+        lastDay = key;
+        const label = document.createElement("div");
+        label.className = "date-label";
+        label.textContent = dayLabel(stamp);
+        container.append(label);
+      }
+      const active = Boolean(selected && selected.kind === kind && selected.id === item.sourceHash);
+      const title = item.preview || item.sourceHash.slice(0, 12);
+      container.append(
+        makeSideItem(icon, title, metaFor(item), active, () => select(kind, item.sourceHash), true),
+      );
+    }
+  };
+
   const renderLists = () => {
     renderTabs();
+    const showSessions = currentTab === "sessions";
     const showSkills = currentTab === "all" || currentTab === "skills";
     const showFiles = currentTab === "all" || currentTab === "files";
     const showReplies = currentTab === "all" || currentTab === "replies";
+    const showClipboard = currentTab === "all" || currentTab === "clipboard";
+    sessionsGroup.hidden = !showSessions;
     skillsGroup.hidden = !showSkills;
     filesGroup.hidden = !showFiles;
     repliesGroup.hidden = !showReplies;
+    clipboardGroup.hidden = !showClipboard;
+
+    const visibleSessions = state.sessions.filter(
+      (session) =>
+        matchesSearch(sessionTitle(session)) ||
+        state.replies.some(
+          (reply) =>
+            replyInSession(reply, session) &&
+            matchesSearch((reply.preview || "") + " " + reply.sourceHash),
+        ),
+    );
+    sessionsCount.textContent = String(visibleSessions.length);
+    sessionsList.replaceChildren();
+    if (visibleSessions.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "empty-list";
+      empty.textContent =
+        state.sessions.length === 0 ? "لا توجد جلسات مترجمة بعد" : "لا توجد نتائج مطابقة";
+      sessionsList.append(empty);
+    } else {
+      for (const session of visibleSessions) {
+        const key = sessionKey(session);
+        const active = Boolean(selectedSessionKey === key);
+        const meta =
+          String(session.count || 0) +
+          " رد" +
+          (session.lastActivity ? " · " + formatDate(session.lastActivity) : "");
+        sessionsList.append(
+          makeSideItem("🗂", sessionTitle(session), meta, active, () => openSession(key), true),
+        );
+      }
+    }
 
     const visibleSkills = state.skills.filter((skill) => matchesSearch(skill.id));
     skillsCount.textContent = String(visibleSkills.length);
@@ -793,31 +939,32 @@ button, input, select { font: inherit; }
     }
 
     const visibleReplies = state.replies.filter((reply) => matchesSearch(reply.preview || reply.sourceHash));
-    repliesCount.textContent = String(visibleReplies.length);
-    repliesList.replaceChildren();
-    if (visibleReplies.length === 0) {
-      const empty = document.createElement("p");
-      empty.className = "empty-list";
-      empty.textContent = state.replies.length === 0 ? "لا توجد ردود مترجمة بعد" : "لا توجد نتائج مطابقة";
-      repliesList.append(empty);
-    } else {
-      let lastDay = null;
-      for (const reply of visibleReplies) {
-        const stamp = reply.lastOpenedAt || reply.translatedAt;
-        const key = dayKey(stamp);
-        if (key !== lastDay) {
-          lastDay = key;
-          const label = document.createElement("div");
-          label.className = "date-label";
-          label.textContent = dayLabel(stamp);
-          repliesList.append(label);
-        }
-        const active = Boolean(selected && selected.kind === "reply" && selected.id === reply.sourceHash);
-        const title = reply.preview || reply.sourceHash.slice(0, 12);
-        const meta = formatDate(stamp);
-        repliesList.append(makeSideItem("💬", title, meta, active, () => select("reply", reply.sourceHash), true));
-      }
-    }
+    renderDatedList({
+      container: repliesList,
+      countEl: repliesCount,
+      allItems: state.replies,
+      visibleItems: visibleReplies,
+      emptyWhenNone: "لا توجد ردود مترجمة بعد",
+      icon: "💬",
+      kind: "reply",
+      metaFor: (reply) => {
+        const date = formatDate(reply.lastOpenedAt || reply.translatedAt);
+        const sessionLabel = replySessionLabel(reply);
+        return (date ? date + " · " : "") + sessionLabel;
+      },
+    });
+
+    const visibleClipboard = state.clipboard.filter((item) => matchesSearch(item.preview || item.sourceHash));
+    renderDatedList({
+      container: clipboardList,
+      countEl: clipboardCount,
+      allItems: state.clipboard,
+      visibleItems: visibleClipboard,
+      emptyWhenNone: "لا توجد نصوص مترجمة بعد",
+      icon: "📋",
+      kind: "clipboard",
+      metaFor: (item) => formatDate(item.lastOpenedAt || item.translatedAt),
+    });
   };
 
   const setFrameSource = (source) => {
@@ -828,24 +975,61 @@ button, input, select { font: inherit; }
 
   const updateFrameSource = () => {
     if (!selected) return;
-    const base = "/content/" + selected.kind + "/" + encodeURIComponent(selected.id);
+    const contentKind = selected.kind === "clipboard" ? "reply" : selected.kind;
+    const base = "/content/" + contentKind + "/" + encodeURIComponent(selected.id);
     setFrameSource(viewMode === "original" ? base + "/original" : base);
   };
 
   const renderCrumb = () => {
-    if (!selected) {
-      crumb.textContent = "اختر ترجمة";
+    crumb.replaceChildren();
+    if (selected) {
+      const { kind, id } = selected;
+      const session = selectedSessionKey
+        ? state.sessions.find((item) => sessionKey(item) === selectedSessionKey)
+        : null;
+      if (session) {
+        const link = document.createElement("button");
+        link.type = "button";
+        link.className = "crumb-link";
+        link.textContent = sessionTitle(session);
+        link.addEventListener("click", () => openSession(selectedSessionKey));
+        crumb.append(link, document.createTextNode(" / "));
+      }
+      if (kind === "skill") {
+        crumb.append(document.createTextNode("@" + id));
+      } else if (kind === "file") {
+        const file = state.files.find((item) => item.sourceHash === id);
+        crumb.append(
+          document.createTextNode(
+            "ملف · " + (file && (file.path || file.name) ? file.path || file.name : id.slice(0, 12)),
+          ),
+        );
+      } else if (kind === "clipboard") {
+        const item = state.clipboard.find((entry) => entry.sourceHash === id);
+        crumb.append(
+          document.createTextNode(
+            "الحافظة · " + (item && item.preview ? item.preview.slice(0, 58) : id.slice(0, 12)),
+          ),
+        );
+      } else {
+        const reply =
+          state.replies.find((item) => item.sourceHash === id) ||
+          state.clipboard.find((item) => item.sourceHash === id);
+        const prefix = session ? "" : "سجل الردود · ";
+        crumb.append(
+          document.createTextNode(
+            prefix + (reply && reply.preview ? reply.preview.slice(0, 58) : id.slice(0, 12)),
+          ),
+        );
+      }
       return;
     }
-    const { kind, id } = selected;
-    if (kind === "skill") crumb.textContent = "@" + id;
-    else if (kind === "file") {
-      const file = state.files.find((item) => item.sourceHash === id);
-      crumb.textContent = "ملف · " + (file && (file.path || file.name) ? file.path || file.name : id.slice(0, 12));
-    } else {
-      const reply = state.replies.find((item) => item.sourceHash === id);
-      crumb.textContent = "سجل الردود · " + (reply && reply.preview ? reply.preview.slice(0, 58) : id.slice(0, 12));
+    if (selectedSessionKey) {
+      const session = state.sessions.find((item) => sessionKey(item) === selectedSessionKey);
+      crumb.textContent = "الجلسات / " + (session ? sessionTitle(session) : selectedSessionKey);
+      return;
     }
+    crumb.textContent = "اختر ترجمة";
   };
 
   const updateModeToggle = () => {
@@ -867,12 +1051,14 @@ button, input, select { font: inherit; }
     }
   };
 
-  const select = (kind, id) => {
+  const select = (kind, id, fromSessionKey = null) => {
     if (!has(kind, id)) return;
     const changed = !selected || selected.kind !== kind || selected.id !== id;
     selected = { kind, id };
+    selectedSessionKey = fromSessionKey || null;
     if (changed) viewMode = "translated";
     showingActiveOriginal = null;
+    sessionPanel.hidden = true;
     updateFrameSource();
     frame.hidden = false;
     emptyState.hidden = true;
@@ -881,12 +1067,15 @@ button, input, select { font: inherit; }
     window.history.replaceState(null, "", "#" + kind + "=" + encodeURIComponent(id));
     renderLists();
     updateModeToggle();
+    renderSessionPanel();
   };
 
   const clearSelection = () => {
     selected = null;
+    selectedSessionKey = null;
     viewMode = "translated";
     showingActiveOriginal = null;
+    sessionPanel.hidden = true;
     frame.hidden = true;
     setFrameSource("about:blank");
     emptyState.hidden = false;
@@ -894,6 +1083,76 @@ button, input, select { font: inherit; }
     modeToggle.hidden = true;
     renderCrumb();
     renderLists();
+  };
+
+  const renderSessionPanel = () => {
+    const activeKey = !selected && !showingActiveOriginal ? selectedSessionKey : null;
+    if (!activeKey) {
+      sessionPanel.hidden = true;
+      return;
+    }
+    const session = state.sessions.find((item) => sessionKey(item) === activeKey);
+    if (!session) {
+      sessionPanel.hidden = true;
+      return;
+    }
+    const allReplies = state.replies.filter((reply) => replyInSession(reply, session));
+    const titleMatched = matchesSearch(sessionTitle(session));
+    const visibleReplies =
+      !searchQuery.trim() || titleMatched
+        ? allReplies
+        : allReplies.filter((reply) =>
+            matchesSearch((reply.preview || "") + " " + reply.sourceHash),
+          );
+    sessionPanel.hidden = false;
+    frame.hidden = true;
+    emptyState.hidden = true;
+    sessionTitleEl.textContent = sessionTitle(session);
+    sessionMetaEl.textContent =
+      String(allReplies.length) +
+      " ترجمة" +
+      (session.lastActivity ? " · " + formatDate(session.lastActivity) : "");
+    sessionCardsEl.replaceChildren();
+    if (visibleReplies.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "empty-list";
+      empty.textContent =
+        allReplies.length === 0 ? "لا توجد ردود مترجمة في هذه الجلسة" : "لا توجد نتائج مطابقة";
+      sessionCardsEl.append(empty);
+      return;
+    }
+    for (const reply of visibleReplies) {
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = "session-card";
+      const preview = document.createElement("span");
+      preview.className = "session-card-preview";
+      preview.dir = "auto";
+      preview.textContent = reply.preview || reply.sourceHash.slice(0, 12);
+      const meta = document.createElement("span");
+      meta.className = "session-card-meta";
+      meta.textContent = formatDate(reply.lastOpenedAt || reply.translatedAt);
+      card.append(preview, meta);
+      card.addEventListener("click", () => select("reply", reply.sourceHash, activeKey));
+      sessionCardsEl.append(card);
+    }
+  };
+
+  const openSession = (key) => {
+    if (!state.sessions.some((session) => sessionKey(session) === key)) return;
+    selected = null;
+    selectedSessionKey = key;
+    viewMode = "translated";
+    showingActiveOriginal = null;
+    frame.hidden = true;
+    setFrameSource("about:blank");
+    emptyState.hidden = true;
+    openFull.disabled = true;
+    modeToggle.hidden = true;
+    window.history.replaceState(null, "", "#session=" + encodeURIComponent(key));
+    renderCrumb();
+    renderLists();
+    renderSessionPanel();
   };
 
   const renderLoading = () => {
@@ -1067,11 +1326,23 @@ button, input, select { font: inherit; }
       const time = Date.parse(reply.lastOpenedAt || reply.translatedAt || "") || 0;
       if (!best || time > best.time) best = { time, kind: "reply", id: reply.sourceHash };
     }
+    for (const item of state.clipboard) {
+      const time = Date.parse(item.lastOpenedAt || item.translatedAt || "") || 0;
+      if (!best || time > best.time) best = { time, kind: "clipboard", id: item.sourceHash };
+    }
     return best;
   };
 
   const hashSelection = () => {
-    const match = window.location.hash.match(/^#(skill|reply|file)=(.+)$/);
+    const raw = window.location.hash.slice(1);
+    if (raw.indexOf("session=") === 0) {
+      try {
+        return { kind: "session", id: decodeURIComponent(raw.slice("session=".length)) };
+      } catch {
+        return null;
+      }
+    }
+    const match = window.location.hash.match(/^#(skill|reply|file|clipboard)=(.+)$/);
     if (!match) return null;
     try {
       return { kind: match[1], id: decodeURIComponent(match[2]) };
@@ -1084,6 +1355,8 @@ button, input, select { font: inherit; }
     state.skills = Array.isArray(next.skills) ? next.skills : [];
     state.files = Array.isArray(next.files) ? next.files : [];
     state.replies = Array.isArray(next.replies) ? next.replies : [];
+    state.clipboard = Array.isArray(next.clipboard) ? next.clipboard : [];
+    state.sessions = Array.isArray(next.sessions) ? next.sessions : [];
     state.active = next.active || null;
     state.completed = next.completed || null;
     state.preview = next.preview || null;
@@ -1098,7 +1371,13 @@ button, input, select { font: inherit; }
       initialized = true;
       currentTab = settings.defaultTab || "all";
       const fromHash = hashSelection();
-      if (fromHash && has(fromHash.kind, fromHash.id)) selected = fromHash;
+      if (fromHash && fromHash.kind === "session") {
+        if (state.sessions.some((session) => sessionKey(session) === fromHash.id)) {
+          selectedSessionKey = fromHash.id;
+        }
+      } else if (fromHash && has(fromHash.kind, fromHash.id)) {
+        selected = fromHash;
+      }
     }
 
     renderLoading();
@@ -1106,15 +1385,35 @@ button, input, select { font: inherit; }
 
     if (state.completed && state.completed.key !== lastCompletedKey) {
       lastCompletedKey = state.completed.key;
-      if (settings.autoSelectLatest !== false && has(state.completed.kind, state.completed.id)) {
-        select(state.completed.kind, state.completed.id);
+      if (settings.autoSelectLatest !== false) {
+        let completedKind = state.completed.kind || "reply";
+        const completedId = state.completed.id;
+        if (
+          !has(completedKind, completedId) &&
+          completedKind === "reply" &&
+          has("clipboard", completedId)
+        ) {
+          completedKind = "clipboard";
+        }
+        if (has(completedKind, completedId)) {
+          select(completedKind, completedId);
+        }
       }
     }
     if (!selected) {
-      const recent = mostRecent();
-      if (recent && has(recent.kind, recent.id)) select(recent.kind, recent.id);
+      if (!selectedSessionKey) {
+        const recent = mostRecent();
+        if (recent && has(recent.kind, recent.id)) select(recent.kind, recent.id);
+      }
     } else if (!has(selected.kind, selected.id)) {
       clearSelection();
+    }
+    if (
+      selectedSessionKey &&
+      !state.sessions.some((session) => sessionKey(session) === selectedSessionKey)
+    ) {
+      selectedSessionKey = null;
+      if (!selected) renderCrumb();
     }
 
     const active = state.active;
@@ -1125,6 +1424,7 @@ button, input, select { font: inherit; }
     if (activeKey) {
       if (showingActiveOriginal !== activeKey) {
         showingActiveOriginal = activeKey;
+        sessionPanel.hidden = true;
         setFrameSource("/api/active/original?job=" + encodeURIComponent(activeKey));
         frame.hidden = false;
         emptyState.hidden = true;
@@ -1133,6 +1433,7 @@ button, input, select { font: inherit; }
       }
       renderLists();
       updateModeToggle();
+      renderSessionPanel();
       return;
     }
     if (showingActiveOriginal) {
@@ -1142,10 +1443,19 @@ button, input, select { font: inherit; }
         frame.hidden = false;
         emptyState.hidden = true;
         renderCrumb();
+      } else if (selectedSessionKey) {
+        renderCrumb();
+      } else {
+        setFrameSource("about:blank");
+        frame.hidden = true;
+        emptyState.hidden = false;
+        openFull.disabled = true;
+        renderCrumb();
       }
     }
     renderLists();
     updateModeToggle();
+    renderSessionPanel();
   };
 
   const saveSettings = (patch) => {
@@ -1223,11 +1533,13 @@ button, input, select { font: inherit; }
     tab.addEventListener("click", () => {
       currentTab = tab.dataset.tab || "all";
       renderLists();
+      renderSessionPanel();
     });
   }
   searchInput.addEventListener("input", () => {
     searchQuery = searchInput.value;
     renderLists();
+    renderSessionPanel();
   });
   openFull.addEventListener("click", () => {
     if (!frame.hidden && frame.src && frame.src !== "about:blank") {
@@ -1243,7 +1555,12 @@ button, input, select { font: inherit; }
   });
   window.addEventListener("hashchange", () => {
     const fromHash = hashSelection();
-    if (fromHash && has(fromHash.kind, fromHash.id)) select(fromHash.kind, fromHash.id);
+    if (!fromHash) return;
+    if (fromHash.kind === "session") {
+      openSession(fromHash.id);
+    } else if (has(fromHash.kind, fromHash.id)) {
+      select(fromHash.kind, fromHash.id);
+    }
   });
 
   applySettings(settings);
@@ -1303,6 +1620,71 @@ function previewOf(markdown) {
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 180)
+}
+
+function normalizeHistoryTypes(entry) {
+  const raw = Array.isArray(entry?.types) ? entry.types : []
+  const types = [...new Set(raw.filter((type) => type === "reply" || type === "clipboard"))]
+  return types.length > 0 ? types : ["reply"]
+}
+
+function normalizeHistorySessions(entry) {
+  const raw = Array.isArray(entry?.sessions) ? entry.sessions : []
+  const sessions = new Map()
+  for (const item of raw) {
+    if (!item || typeof item.id !== "string" || !item.id.trim()) continue
+    const id = item.id.trim()
+    const title =
+      typeof item.title === "string" && item.title.trim() ? item.title.trim() : id.slice(0, 8)
+    sessions.set(id, { id, title })
+  }
+  return [...sessions.values()]
+}
+
+function buildSessionSummaries(replies) {
+  const sessions = new Map()
+  let legacy = null
+  for (const reply of replies) {
+    const stamp = reply.lastOpenedAt || reply.translatedAt || null
+    const time = Date.parse(stamp || "") || 0
+    const replySessions = Array.isArray(reply.sessions) ? reply.sessions : []
+    if (replySessions.length === 0) {
+      if (!legacy) legacy = { id: null, title: "بدون جلسة", count: 0, lastActivity: null, time: 0 }
+      legacy.count += 1
+      if (stamp && time > legacy.time) {
+        legacy.time = time
+        legacy.lastActivity = stamp
+      }
+      continue
+    }
+    for (const session of replySessions) {
+      const existing = sessions.get(session.id)
+      if (!existing) {
+        sessions.set(session.id, {
+          id: session.id,
+          title: session.title || session.id.slice(0, 8),
+          count: 1,
+          lastActivity: stamp,
+          time,
+        })
+        continue
+      }
+      existing.count += 1
+      if (stamp && time > existing.time) {
+        existing.time = time
+        existing.lastActivity = stamp
+        if (session.title) existing.title = session.title
+      }
+    }
+  }
+  const result = [...sessions.values()]
+    .sort((left, right) => right.time - left.time || left.id.localeCompare(right.id))
+    .map(({ time: _time, ...session }) => session)
+  if (legacy) {
+    const { time: _time, ...session } = legacy
+    result.push(session)
+  }
+  return result
 }
 
 function sendHtml(response, status, body) {
@@ -1562,7 +1944,9 @@ export class TrDashboard {
     this.active = null
     this.activeOriginal = null
     this.activeOriginalHtml = null
-    if (result?.kind === "reply" && result.id) this.replyHtmlCache.delete(result.id)
+    if ((result?.kind === "reply" || result?.kind === "clipboard") && result.id) {
+      this.replyHtmlCache.delete(result.id)
+    }
     if (result?.kind === "file" && result.id) {
       this.fileHtmlCache.delete(result.id)
       this.originalFileHtmlCache.delete(result.id)
@@ -1714,15 +2098,16 @@ export class TrDashboard {
     return skills
   }
 
-  async listReplies() {
+  async listReplyHistory() {
     let history
     try {
       history = JSON.parse(await readFile(join(this.repliesRoot, "history.json"), "utf8"))
     } catch {
-      return []
+      return { replies: [], clipboard: [], sessions: [] }
     }
     const entries = Array.isArray(history?.entries) ? history.entries : []
     const replies = []
+    const clipboard = []
     for (const entry of entries) {
       if (!entry || !SOURCE_HASH_PATTERN.test(entry.sourceHash || "")) continue
       let translatedMarkdown
@@ -1748,15 +2133,23 @@ export class TrDashboard {
       } catch {
         hasOriginal = false
       }
-      replies.push({
+      const types = normalizeHistoryTypes(entry)
+      const base = {
         sourceHash: entry.sourceHash,
         preview,
         translatedAt: typeof entry.translatedAt === "string" ? entry.translatedAt : null,
         lastOpenedAt: typeof entry.lastOpenedAt === "string" ? entry.lastOpenedAt : null,
         hasOriginal,
-      })
+        types,
+      }
+      if (types.includes("reply")) {
+        replies.push({ ...base, sessions: normalizeHistorySessions(entry) })
+      }
+      if (types.includes("clipboard")) {
+        clipboard.push(base)
+      }
     }
-    return replies
+    return { replies, clipboard, sessions: buildSessionSummaries(replies) }
   }
 
   async listFiles() {
@@ -1808,10 +2201,10 @@ export class TrDashboard {
   }
 
   async getState() {
-    const [skills, files, replies] = await Promise.all([
+    const [skills, files, replyHistory] = await Promise.all([
       this.listSkills(),
       this.listFiles(),
-      this.listReplies(),
+      this.listReplyHistory(),
     ])
     const preview = this.preview
       ? {
@@ -1825,7 +2218,9 @@ export class TrDashboard {
     return {
       skills,
       files,
-      replies,
+      replies: replyHistory.replies,
+      clipboard: replyHistory.clipboard,
+      sessions: replyHistory.sessions,
       active: this.active
         ? { ...this.active, hasOriginal: Boolean(this.activeOriginal) }
         : null,
