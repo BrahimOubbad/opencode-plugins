@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import { buildHtml, TRANSLATION_MODEL, translateToArabic } from "./lib.js"
+import { normalizeProjectDirectory } from "./fileLinks.js"
 import { atomicWrite, protectedBlocksPreserved, translateProtectedMarkdown } from "./skill.js"
 
 const REPLY_ARCHIVE_VERSION = 1
@@ -108,6 +109,9 @@ async function updateHistory(historyFile, entry) {
   const previous = entries.find((item) => item?.sourceHash === entry.sourceHash)
   const merged = {
     ...entry,
+    projectDirectory:
+      normalizeProjectDirectory(entry.projectDirectory) ??
+      normalizeProjectDirectory(previous?.projectDirectory),
     types: [
       ...new Set([
         ...(previous ? normalizeEntryTypes(previous) : []),
@@ -135,11 +139,13 @@ export async function translateReplyWithCache(options = {}) {
     confirmPreview,
     type = "reply",
     session,
+    projectDirectory = null,
   } = options
   const source = normalizeMarkdown(markdown)
   if (!source) throw new Error("No assistant reply with text found in this session")
   const sourceType = type === "clipboard" ? "clipboard" : "reply"
   const entrySession = sourceType === "reply" ? normalizeSession(session) : null
+  const entryProjectDirectory = normalizeProjectDirectory(projectDirectory)
 
   const translateChunk = options.translate ?? ((chunk) => translateToArabic(client, chunk))
   const resolvedArchiveRoot = resolve(archiveRoot ?? defaultReplyArchiveRoot())
@@ -215,9 +221,13 @@ export async function translateReplyWithCache(options = {}) {
     cached,
     types: [sourceType],
     sessions: entrySession ? [entrySession] : [],
+    projectDirectory: entryProjectDirectory,
   })
 
-  const html = await buildHtml(translatedMarkdown)
+  const html = await buildHtml(translatedMarkdown, {
+    projectDirectory: entryProjectDirectory,
+    editorLinkTemplate: options.editorLinkTemplate,
+  })
   return {
     html,
     translated: translatedMarkdown,

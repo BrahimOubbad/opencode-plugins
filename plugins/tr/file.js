@@ -3,6 +3,7 @@ import { readFile, realpath, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, isAbsolute, join, resolve } from "node:path"
 import { TRANSLATION_MODEL, translateToArabic } from "./lib.js"
+import { normalizeProjectDirectory } from "./fileLinks.js"
 import { atomicWrite, protectedBlocksPreserved, translateProtectedMarkdown } from "./skill.js"
 
 const FILE_ARCHIVE_VERSION = 1
@@ -98,10 +99,19 @@ async function ensureArchivedSource(path, source) {
 async function updateFileHistory(historyFile, entry) {
   const existing = await readJson(historyFile)
   const entries = Array.isArray(existing?.entries) ? existing.entries : []
+  const previous = entries.find(
+    (item) => item?.sourceHash === entry.sourceHash || item?.sourcePath === entry.sourcePath,
+  )
+  const merged = {
+    ...entry,
+    projectDirectory:
+      normalizeProjectDirectory(entry.projectDirectory) ??
+      normalizeProjectDirectory(previous?.projectDirectory),
+  }
   const nextEntries = entries.filter(
     (item) => item?.sourceHash !== entry.sourceHash && item?.sourcePath !== entry.sourcePath,
   )
-  nextEntries.unshift(entry)
+  nextEntries.unshift(merged)
   await atomicWrite(
     historyFile,
     `${JSON.stringify({ version: 1, entries: nextEntries.slice(0, HISTORY_LIMIT) }, null, 2)}\n`,
@@ -118,7 +128,9 @@ export async function translateMarkdownFileWithCache(options = {}) {
     retryDelayMs = 250,
     onProgress = () => {},
     confirmPreview,
+    projectDirectory = null,
   } = options
+  const entryProjectDirectory = normalizeProjectDirectory(projectDirectory)
   const resolved = await resolveMarkdownFile(filePath, baseDirs)
   const source = normalizeMarkdown(resolved.content)
   if (!source) throw new Error(`Markdown file is empty: ${resolved.inputPath}`)
@@ -208,6 +220,7 @@ export async function translateMarkdownFileWithCache(options = {}) {
     translatedAt: meta.translatedAt,
     lastOpenedAt: now,
     cached,
+    projectDirectory: entryProjectDirectory,
   })
 
   return {

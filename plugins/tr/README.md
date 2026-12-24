@@ -12,8 +12,10 @@ page with syntax-highlighted code.
 - `/tr @skill-name` translates an installed skill folder (for example `/tr @jetpack-compose-performance`) into a multi-page Arabic HTML viewer.
 - A single browser translation center lists all translated skills, Markdown files, replies, sessions, and clipboard text in one page; selecting an item shows it in the main pane.
 - Each translation has a **الترجمة / الأصل** toggle in the toolbar to preview either the translated page or the original Markdown source.
+- File and line references such as `MediaSelectionGraph.kt:63` or `shared/src/Foo.kt:63:4` in rendered pages (prose and inline code) become links that open the file at that line in Android Studio. Relative and bare file names resolve against the translation's project directory when unique; fenced code blocks are left untouched.
 - Translation loading progress appears in the same open browser dashboard window, keeping the original Markdown preview visible while the model translates. While the dashboard is connected, later translations update it without opening new windows.
 - Before a new translation is sent to the model, the dashboard shows a preview of the original reply text or the skill files that still need translation, with **ترجمة الآن** and **إلغاء** actions. Cached content skips the preview step.
+- When a newly translated job finishes (not cached opens, cancellations, or failures), the open dashboard tab shows a browser notification titled **Translate is done** with the job name and speaks **"Translate is done"** (falling back to a short chime if speech synthesis is unavailable). Notification permission is requested by the browser. Clicking the notification focuses the dashboard tab and opens that translation.
 - The skill viewer has a collapsible folder sidebar, internal Markdown link navigation, and browser Back/Forward support.
 - Translated replies and skills are archived locally and reused on later runs without calling the translation model again.
 - `/tr --force` re-translates the last reply; `/tr @skill-name --force` re-translates every skill file and replaces the archived translation.
@@ -167,7 +169,8 @@ or:
 - The dashboard connects to the plugin with server-sent events. If it is already open, the next
   `/tr` reuses that same dashboard tab and focuses its browser window when **Focus browser on run**
   is enabled; it never opens another tab while a dashboard tab is connected. If no dashboard tab is
-  connected, `/tr` opens it.
+  connected, `/tr` opens it. Completion alerts use browser APIs, so the dashboard tab must be open
+  and notification permission granted; works on any Linux browser without OS-specific tools.
 - The dashboard server lives only while the OpenCode plugin process is running; archived skills and
   replies remain in their archive folders.
 
@@ -184,6 +187,19 @@ Open **الإعدادات** from the top bar to manage dashboard settings:
 - **Focus browser on run**: when running `/tr`, open the dashboard if no dashboard tab is
   connected, or focus the existing dashboard window without opening a new tab (enabled by default).
   Nothing is opened or focused when this setting is disabled.
+- **Notify when translation finishes**: when newly translated content completes, show a browser
+  notification **Translate is done** with the job name and speak **"Translate is done"** in the open
+  dashboard tab (enabled by default). Requests notification permission in the browser; cached opens,
+  cancellations, and failures stay silent. Clicking the notification focuses the dashboard tab and
+  opens the finished translation.
+- **Editor link template**: URI template used for file links. Placeholders: `{file}` (absolute
+  path), `{relativePath}`, `{project}`, `{line}`, `{column}`. Default:
+  `jetbrains://studio/navigate/reference?project={project}&path={relativePath}:{line}:{column}`.
+  With the default template, clicking a file link calls the dashboard `/api/open-file` endpoint,
+  which runs the detected Android Studio CLI (`android-studio`/`studio`/Toolbox script) with the
+  project, `--line`, `--column`, and file path, falling back to the template URI. Changing the
+  template opens it through the OS URI handler (`xdg-open` on Linux). Unsafe schemes fall back to
+  the default.
 
 Settings are saved on the plugin side in `~/.local/share/opencode/tr-dashboard/settings.json`
 (override with `OPENCODE_TR_DASHBOARD_SETTINGS`) so they persist across random local dashboard ports
@@ -204,10 +220,10 @@ Translated assistant replies are stored under:
 Repeated `/tr` runs reuse the cached translation when the extracted reply markdown and translation
 model match. `history.json` keeps up to 50 recent translations with a short source preview, source
 hash, model, usage `types` (`reply` and/or `clipboard`), `sessions` (`{ id, title }` snapshots
-accumulated for reply translations), and first/last-opened timestamps. Legacy entries without those
-fields are treated as replies with no session. If a cached translation's code block no longer
-matches the source, the reply is translated again. Override the archive root with
-`OPENCODE_TR_REPLY_ARCHIVE_ROOT` if needed.
+accumulated for reply translations), `projectDirectory` (for resolving relative file links), and
+first/last-opened timestamps. Legacy entries without those fields are treated as replies with no
+session. If a cached translation's code block no longer matches the source, the reply is translated
+again. Override the archive root with `OPENCODE_TR_REPLY_ARCHIVE_ROOT` if needed.
 
 ## Markdown file archive
 

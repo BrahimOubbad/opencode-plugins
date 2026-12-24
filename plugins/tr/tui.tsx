@@ -145,6 +145,8 @@ export default {
               return
             }
 
+            const baseDirs = baseDirectories(context)
+            const projectDirectory = baseDirs[0] ?? null
             setActive((count) => count + 1)
             const initialFileLabel =
               command.mode === "file"
@@ -175,15 +177,19 @@ export default {
                     id: null,
                     title: `/tr ${label}`,
                     message: "جاري ترجمة الملف…",
-                    original: typeof source === "string" && source ? { markdown: source } : undefined,
+                    original:
+                      typeof source === "string" && source
+                        ? { markdown: source, projectDirectory }
+                        : undefined,
                   })
                 }
 
                 const result = await translateMarkdownFileWithCache({
                   filePath: command.filePath,
-                  baseDirs: baseDirectories(context),
+                  baseDirs,
                   client: context.client,
                   force: command.force,
+                  projectDirectory,
                   confirmPreview: previewEnabled
                     ? async (preview) => {
                         setStatus(`/tr ${preview.fileName} preview`)
@@ -193,6 +199,7 @@ export default {
                           title: `/tr ${preview.fileName}`,
                           subtitle: `${preview.filePath} · ${preview.lines} سطر · ${preview.chars} حرف`,
                           source: preview.source,
+                          projectDirectory,
                         })
                         setStatus(`/tr ${preview.fileName}`)
                         return confirmed
@@ -212,7 +219,12 @@ export default {
                   context.ui.toast.show({ message: "تم إلغاء الترجمة", variant: "info", duration: 2000 })
                   return
                 }
-                dashboard.finish({ kind: "file", id: result.sourceHash })
+                dashboard.finish({
+                  kind: "file",
+                  id: result.sourceHash,
+                  translated: !result.cached,
+                  title: `/tr ${label}`,
+                })
                 if (result.cached && !command.force) {
                   context.ui.toast.show({
                     title: "/tr cached",
@@ -232,7 +244,9 @@ export default {
                 let jobStarted = false
                 let originalFiles = null
                 const jobOriginal = () =>
-                  originalFiles ? { skillId, files: originalFiles } : undefined
+                  originalFiles
+                    ? { skillId, files: originalFiles, projectDirectory }
+                    : undefined
                 const startJob = () => {
                   if (jobStarted) return
                   jobStarted = true
@@ -249,6 +263,7 @@ export default {
                   skillId,
                   client: context.client,
                   force: command.force,
+                  projectDirectory,
                   confirmPreview: previewEnabled
                     ? async (preview) => {
                         setStatus(`/tr @${skillId} preview`)
@@ -257,6 +272,7 @@ export default {
                           id: skillId,
                           title: `/tr @${skillId}`,
                           subtitle: `${preview.pendingCount} ملف للترجمة · ${preview.reusedCount} ملف محفوظ`,
+                          projectDirectory,
                           files: preview.files.map((file) => ({
                             path: file.path,
                             text: file.text,
@@ -291,9 +307,19 @@ export default {
                     progress: 1,
                     original: jobOriginal(),
                   })
-                const html = await buildSkillHtml({ skillId, files: result.pages })
+                const html = await buildSkillHtml({
+                  skillId,
+                  files: result.pages,
+                  projectDirectory,
+                  editorLinkTemplate: dashboard.settings.editorLinkTemplate,
+                })
                 await writeSkillHtmlFile(html, { skillId })
-                dashboard.finish({ kind: "skill", id: skillId })
+                dashboard.finish({
+                  kind: "skill",
+                  id: skillId,
+                  translated: result.translatedCount > 0,
+                  title: `/tr @${skillId}`,
+                })
                 if (!command.force && result.reusedCount > 0) {
                   context.ui.toast.show({
                     title: "/tr archived",
@@ -353,7 +379,10 @@ export default {
                   id: null,
                   title: jobTitle,
                   message: jobMessage,
-                  original: typeof source === "string" && source ? { markdown: source } : undefined,
+                  original:
+                    typeof source === "string" && source
+                      ? { markdown: source, projectDirectory }
+                      : undefined,
                 })
               }
 
@@ -363,6 +392,8 @@ export default {
                 force: command.force,
                 type: inlineText ? "clipboard" : "reply",
                 session,
+                projectDirectory,
+                editorLinkTemplate: dashboard.settings.editorLinkTemplate,
                 confirmPreview: previewEnabled
                   ? async (preview) => {
                       setStatus("/tr preview")
@@ -372,6 +403,7 @@ export default {
                         title: jobTitle,
                         subtitle: `${preview.lines} سطر · ${preview.chars} حرف`,
                         source: preview.source,
+                        projectDirectory,
                       })
                       setStatus("/tr")
                       return confirmed
@@ -391,7 +423,12 @@ export default {
                 context.ui.toast.show({ message: "تم إلغاء الترجمة", variant: "info", duration: 2000 })
                 return
               }
-              dashboard.finish({ kind: jobKind, id: result.sourceHash })
+              dashboard.finish({
+                kind: jobKind,
+                id: result.sourceHash,
+                translated: !result.cached,
+                title: jobTitle,
+              })
               if (result.cached && !command.force) {
                 context.ui.toast.show({
                   title: "/tr cached",

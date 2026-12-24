@@ -7,6 +7,7 @@ import {
   cleanTranslatedMarkdown,
   COPY_ICON_SVG,
   escapeHtml,
+  FILE_LINK_SCRIPT,
   PAGE_STYLE,
   renderMarkdownDocument,
   TRANSLATION_MODEL,
@@ -14,7 +15,9 @@ import {
   VARIABLE_HIGHLIGHT_SCRIPT,
 } from "./lib.js"
 
-const ARCHIVE_VERSION = 1
+import { buildProjectFileIndex, createFileLinker, normalizeProjectDirectory } from "./fileLinks.js"
+
+const ARCHIVE_VERSION = 2
 const SKILL_MARKDOWN_PATTERN = /\.(?:md|markdown)$/i
 const SKILL_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 
@@ -541,6 +544,7 @@ export async function translateSkillDocumentation(options = {}) {
     maxChunkChars = 6000,
     retryDelayMs = 250,
     onProgress = () => {},
+    projectDirectory = null,
   } = options
   if (!SKILL_ID_PATTERN.test(String(skillId ?? ""))) throw new Error(`Invalid skill name: ${skillId}`)
 
@@ -564,6 +568,10 @@ export async function translateSkillDocumentation(options = {}) {
     archiveVersion: ARCHIVE_VERSION,
     skillId,
     model: { ...TRANSLATION_MODEL },
+    projectDirectory:
+      normalizeProjectDirectory(projectDirectory) ??
+      normalizeProjectDirectory(existingManifest?.projectDirectory) ??
+      null,
     updatedAt: new Date().toISOString(),
     files: filesManifest,
   }
@@ -1086,7 +1094,7 @@ function buildNavigationScript(skillId, defaultPage, pageMarkdowns) {
 </script>`
 }
 
-export async function buildSkillHtml({ skillId, files }) {
+export async function buildSkillHtml({ skillId, files, projectDirectory, editorLinkTemplate } = {}) {
   if (!Array.isArray(files) || files.length === 0) throw new Error("No translated skill pages to render")
   const orderedFiles = [...files].sort((left, right) => {
     if (left.path === "SKILL.md") return -1
@@ -1095,12 +1103,21 @@ export async function buildSkillHtml({ skillId, files }) {
   })
   const defaultPage = orderedFiles.find((file) => file.path === "SKILL.md")?.path ?? orderedFiles[0].path
   const knownPaths = new Set(orderedFiles.map((file) => file.path))
+  const fileIndex = projectDirectory
+    ? await buildProjectFileIndex(projectDirectory)
+    : undefined
+  const fileLinker = createFileLinker({
+    projectDirectory,
+    editorLinkTemplate,
+    index: fileIndex,
+  })
 
   const renderedPages = []
   for (const file of orderedFiles) {
     const dir = file.dir === "ltr" ? "ltr" : "rtl"
     const content = await renderMarkdownDocument(file.markdown, {
       resolveLink: (url) => resolveSkillMarkdownLink(url, file.path, knownPaths),
+      fileLinker,
     })
     renderedPages.push({
       path: file.path,
@@ -1153,6 +1170,7 @@ ${pagesHtml}
 </main>
 </div>
 ${VARIABLE_HIGHLIGHT_SCRIPT}
+${FILE_LINK_SCRIPT}
 ${buildNavigationScript(skillId, defaultPage, pageMarkdowns)}
 </body>
 </html>

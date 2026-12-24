@@ -3,6 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { bundledLanguages, codeToHtml } from "shiki"
+import { buildProjectFileIndex, createFileLinker } from "./fileLinks.js"
 
 const CODE_THEME = "github-dark-default"
 const LANGUAGE_ALIASES = { gradle: "groovy" }
@@ -393,6 +394,43 @@ function safeUrl(raw) {
   return url
 }
 
+const FILE_REFERENCE_PATTERN =
+  /(^|[\s(\[{"'`،؛:*_~])((?:\.{0,2}\/|\/)?(?:[\w.@+-]+\/)+[\w.@+-]+(?:\.[A-Za-z][A-Za-z0-9_+-]*)?(?::\d+(?::\d+)?)?|(?:\.{0,2}\/|\/)?(?:[\w.@+-]+\/)*[\w.@+-]+\.[A-Za-z][A-Za-z0-9_+-]*(?::\d+(?::\d+)?)?)(?<![./])(?=$|[\s)\]}"'`،؛.,;:!?*_~])/g
+
+function fileLinkAnchor(token, info) {
+  return `<a class="file-link" href="${escapeHtml(info.href)}" title="${escapeHtml(info.title)}" data-file="${escapeHtml(info.file)}" data-line="${escapeHtml(info.line)}" data-column="${escapeHtml(info.column)}" data-project-directory="${escapeHtml(info.projectDirectory || "")}">${escapeHtml(token)}</a>`
+}
+
+function linkifyEscapedText(raw, linker) {
+  const source = String(raw ?? "")
+  const pattern = new RegExp(FILE_REFERENCE_PATTERN.source, "g")
+  let result = ""
+  let lastIndex = 0
+  for (const match of source.matchAll(pattern)) {
+    const lead = match[1] || ""
+    const token = match[2]
+    const tokenStart = match.index + lead.length
+    const tokenEnd = tokenStart + token.length
+    if (tokenStart < lastIndex) continue
+    const info = linker(token)
+    if (!info) continue
+    result += escapeHtml(source.slice(lastIndex, tokenStart))
+    result += fileLinkAnchor(token, info)
+    lastIndex = tokenEnd
+  }
+  result += escapeHtml(source.slice(lastIndex))
+  return result
+}
+
+function linkifyWithStash(text, linker, put) {
+  const pattern = new RegExp(FILE_REFERENCE_PATTERN.source, "g")
+  return text.replace(pattern, (whole, lead, token) => {
+    const info = linker(token)
+    if (!info) return whole
+    return lead + put(fileLinkAnchor(token, info))
+  })
+}
+
 function renderAnchor(rawUrl, labelHtml, title, options) {
   const safe = safeUrl(rawUrl)
   if (!safe) return labelHtml
@@ -421,7 +459,11 @@ export function renderInline(input, options = {}) {
   text = text.replace(/(`+)([^`\n]*?)\1/g, (_, _ticks, code) => {
     let inner = code
     if (inner.length > 1 && inner.startsWith(" ") && inner.endsWith(" ")) inner = inner.slice(1, -1)
-    return put(`<code>${escapeHtml(inner)}</code>`)
+    const content =
+      typeof options.fileLinker === "function"
+        ? linkifyEscapedText(inner, options.fileLinker)
+        : escapeHtml(inner)
+    return put(`<code>${content}</code>`)
   })
 
   text = text.replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/g, (_, alt, url) => {
@@ -431,7 +473,7 @@ export function renderInline(input, options = {}) {
   })
 
   text = text.replace(/\[([^\]]+)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/g, (_, label, url, title) => {
-    const labelHtml = renderInline(label, options)
+    const labelHtml = renderInline(label, { ...options, fileLinker: null })
     return put(renderAnchor(url, labelHtml, title, options))
   })
 
@@ -450,6 +492,10 @@ export function renderInline(input, options = {}) {
   })
 
   text = text.replace(/<br\s*\/?>/gi, () => put("<br>"))
+
+  if (typeof options.fileLinker === "function") {
+    text = linkifyWithStash(text, options.fileLinker, put)
+  }
 
   text = escapeHtml(text)
 
@@ -835,6 +881,9 @@ h5, h6 { font-size: 1em; }
 p { margin: 0 0 1.15em; }
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
+.file-link { color: var(--accent); text-decoration: underline; text-decoration-color: rgba(108, 182, 255, 0.52); text-underline-offset: 2px; }
+.file-link:hover { text-decoration-color: currentColor; }
+.file-link code { color: inherit; background: rgba(108, 182, 255, 0.16); }
 strong { color: #f0f6fc; font-weight: 700; }
 del { color: var(--muted); }
 code {
@@ -1015,11 +1064,63 @@ function copyMarkdownScript(buttonId, markdown) {
 </script>`
 }
 
+export const FILE_LINK_SCRIPT = `<script>
+(() => {
+  const openFileLink = async (link) => {
+    const file = link.dataset.file;
+    if (!file) return false;
+    const payload = {
+      file,
+      line: Number(link.dataset.line || "1"),
+      column: Number(link.dataset.column || "1"),
+      projectDirectory: link.dataset.projectDirectory || "",
+      href: link.getAttribute("href") || "",
+    };
+    try {
+      const response = await fetch("/api/open-file", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      return response.ok;
+    } catch {
+      return false;
+    }
+  };
+  document.addEventListener("click", (event) => {
+    const link = event.target instanceof Element ? event.target.closest("a.file-link") : null;
+    if (!link) return;
+    event.preventDefault();
+    openFileLink(link).then((opened) => {
+      if (opened) return;
+      const href = link.getAttribute("href") || "";
+      if (href && href.indexOf("/api/open-file") !== 0) {
+        try {
+          window.location.href = href;
+        } catch {}
+      }
+    });
+  });
+})()
+</script>`
+
 export async function buildHtml(markdown, options = {}) {
   const dir = options.dir === "ltr" ? "ltr" : "rtl"
   const lang = options.lang === "en" ? "en" : options.lang === "ar" ? "ar" : dir === "ltr" ? "en" : "ar"
   const title = escapeHtml(options.title ?? "الترجمة العربية")
-  const content = await renderMarkdownDocument(markdown)
+  const fileIndex =
+    options.fileIndex ??
+    (options.projectDirectory ? await buildProjectFileIndex(options.projectDirectory) : undefined)
+  const fileLinker =
+    typeof options.fileLinker === "function"
+      ? options.fileLinker
+      : createFileLinker({
+          projectDirectory: options.projectDirectory,
+          fallbackDirectory: options.fallbackProjectDirectory,
+          editorLinkTemplate: options.editorLinkTemplate,
+          index: fileIndex,
+        })
+  const content = await renderMarkdownDocument(markdown, { ...options, fileLinker })
   return `<!doctype html>
 <html lang="${lang}" dir="${dir}">
 <head>
@@ -1037,6 +1138,7 @@ ${content}
 </article>
 </main>
 ${VARIABLE_HIGHLIGHT_SCRIPT}
+${FILE_LINK_SCRIPT}
 ${copyMarkdownScript("copy-md-btn", markdown)}
 </body>
 </html>

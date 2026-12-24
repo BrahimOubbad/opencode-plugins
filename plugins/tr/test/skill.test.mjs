@@ -439,3 +439,44 @@ test("builds a multipage skill viewer with folder navigation and rewritten links
   assert.ok(written.endsWith(join("jetpack-compose-performance", "html", "latest.html")))
   assert.equal(await readFile(written, "utf8"), html)
 })
+
+test("linkifies project files inside skill pages with the configured IDE template", async (t) => {
+  const root = await createTempDir(t)
+  const skillRoot = join(root, "skills")
+  const archiveRoot = join(root, "archive")
+  const projectDirectory = join(root, "project")
+  await writeFiles(skillRoot, {
+    "linked-skill/SKILL.md": "# Linked skill\n",
+  })
+  await writeFiles(projectDirectory, {
+    "shared/src/MediaSelectionGraph.kt": "fun main() {}\n",
+  })
+  const translated = await translateSkillDocumentation({
+    skillId: "linked-skill",
+    roots: [skillRoot],
+    archiveRoot,
+    projectDirectory,
+    translate: async (chunk) =>
+      chunk.replace("Linked skill", "مهارة مرتبطة").replace("SKILL.md", "SKILL.md"),
+    retryDelayMs: 0,
+  })
+  const manifest = JSON.parse(
+    await readFile(join(archiveRoot, "linked-skill", "manifest.json"), "utf8"),
+  )
+  assert.equal(manifest.projectDirectory, projectDirectory)
+
+  const html = await buildSkillHtml({
+    skillId: "linked-skill",
+    files: [
+      {
+        path: "SKILL.md",
+        markdown: "# مهارة مرتبطة\n\nافتح `shared/src/MediaSelectionGraph.kt:63`.\n",
+      },
+    ],
+    projectDirectory,
+    editorLinkTemplate: "idea://open?file={file}&line={line}",
+  })
+  assert.match(html, /class="file-link"/)
+  assert.match(html, /idea:\/\/open\?file=[^"&]*MediaSelectionGraph\.kt&amp;line=63/)
+  assert.match(html, /data-file="[^"]*shared\/src\/MediaSelectionGraph\.kt"/)
+})

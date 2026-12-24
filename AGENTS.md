@@ -30,7 +30,13 @@ self-contained with its own `package.json`, lockfile, tests, and runtime depende
   `dashboard.clientCount === 0`.
 - `lib.js`: Markdown renderer, Shiki highlighting (`github-dark-default`), rainbow brackets and
   variables, variable click highlighting, `buildHtml` single-page output, copy-icon SVG constants,
-  `jsonForScript`.
+  `jsonForScript`, prose/inline-code file-reference links.
+- `fileLinks.js`: project file index (`buildProjectFileIndex`, skipping `.git`/`node_modules`/build
+  folders), file-reference resolution (absolute, relative, unique bare names), editor template
+  normalization and `{file}`/`{relativePath}`/`{project}`/`{line}`/`{column}` substitution.
+- `editorOpen.js`: opens file links via detected Android Studio CLI (`android-studio`/`studio` or
+  Toolbox script, args `<projectDir> --line N --column N <file>`) for the default template, or via
+  OS URI handler for custom templates; `/api/open-file` exposes this to rendered pages.
 - `skill.js`: argument parsing, skill discovery/collection, Markdown chunking, protected-code
   masking/restoration, skill archive manifest/version, `buildSkillHtml` multi-page viewer,
   `writeSkillHtmlFile`.
@@ -41,7 +47,7 @@ self-contained with its own `package.json`, lockfile, tests, and runtime depende
   untagged entries count as replies without a session.
 - `dashboard.js`: embedded dashboard HTML/CSS/JS and local HTTP server on `127.0.0.1` ephemeral port.
   Routes include `/`, `/events` (SSE state), `/api/state`, `/api/settings`, `/api/preview` (confirm/
-  cancel), `/api/preview/page`, `/api/preview/markdown`, `/api/active/original`,
+  cancel), `/api/preview/page`, `/api/preview/markdown`, `/api/active/original`, `/api/open-file`,
   `/content/skill/<id>[/original]`, `/content/reply/<hash>[/original]`, and
   `/content/file/<hash>[/original]`. State exposes `sessions` grouped from reply history and a
   separate `clipboard` list; the dashboard has `sessions` and `clipboard` tabs (clips use the reply
@@ -78,6 +84,26 @@ self-contained with its own `package.json`, lockfile, tests, and runtime depende
   (shown under `بدون جلسة`); reopening a cached entry adds the current session without duplicating
   the archive. Session grouping is derived from the existing 50-entry reply history, not a separate
   archive. Inline text has no session and lives under **الحافظة**.
+- **Completion notification:** `/tr` passes `translated` (true only for a newly run translation,
+  never cache hits/cancellations/failures) and a job `title` to `dashboard.finish()`. The dashboard
+  tab uses browser `Notification` and `speechSynthesis` for **Translate is done** when the persisted
+  `notifyOnFinish` setting is enabled (default true); no native OS notification tools are required.
+  Skip the initial `completed` state on dashboard load so old results don't re-notify. Clicking the
+  notification focuses the dashboard window and opens the finished translation (`select` helper).
+- **Code file links:** rendered Markdown pages linkify file references (`File.kt:63`,
+  `dir/File.kt:63:4`, absolute paths) in prose and inline code only, never fenced code blocks or
+  inside existing links. Resolution uses the translation's stored `projectDirectory` (reply/file
+  history entries and skill manifest, version bumped for the manifest field); bare/relative names
+  resolve only when unique, otherwise stay plain text; old archives without a project directory only
+  resolve absolute paths or direct fallback paths. Link targets come from the persisted
+  `editorLinkTemplate` setting (default
+  `jetbrains://studio/navigate/reference?project={project}&path={relativePath}:{line}:{column}`);
+  reject `javascript:`/`data:`/`vbscript:` templates and clear render caches when settings change.
+  Rendered pages intercept `.file-link` clicks with `FILE_LINK_SCRIPT` and POST `/api/open-file`;
+  for the default template the server runs the detected Android Studio CLI (not the Toolbox URI,
+  which fails when a project is not registered in Toolbox), and for custom templates uses the OS
+  URI handler with fallback to the anchor href. Linkification is display-only and must never
+  modify translation sources or protected code.
 - **Offline output:** generated pages must not load CDN/network assets. Skill archives store original
   Markdown under `sources/`; replies and Markdown files store `source.md` so the **الترجمة / الأصل**
   toggle works offline. Older archives without saved sources fall back to the installed skill or

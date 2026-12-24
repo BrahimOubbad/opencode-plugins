@@ -11,12 +11,17 @@ const fileHash = "b".repeat(64)
 const sessionReplyHash = "c".repeat(64)
 const clipboardHash = "d".repeat(64)
 const sharedHash = "e".repeat(64)
+const defaultEditorLinkTemplate =
+  "jetbrains://studio/navigate/reference?project={project}&path={relativePath}:{line}:{column}"
 
 async function seedArchives() {
   const root = await mkdtemp(join(tmpdir(), "opencode-tr-dashboard-seed-"))
   const skillsRoot = join(root, "skills")
   const repliesRoot = join(root, "replies")
   const filesRoot = join(root, "files")
+  const projectRoot = join(root, "project")
+  await mkdir(join(projectRoot, "shared", "src"), { recursive: true })
+  await writeFile(join(projectRoot, "shared", "src", "MediaSelectionGraph.kt"), "fun main() {}\n", "utf8")
   const skillDir = join(skillsRoot, "jetpack-compose-performance")
   await mkdir(join(skillDir, "html"), { recursive: true })
   await writeFile(
@@ -64,6 +69,7 @@ async function seedArchives() {
           lastOpenedAt: "2026-12-23T15:10:00.000Z",
           types: ["reply"],
           sessions: [{ id: "ses_video", title: "Video editor session" }],
+          projectDirectory: projectRoot,
         },
         {
           sourceHash: sharedHash,
@@ -85,7 +91,7 @@ async function seedArchives() {
     "utf8",
   )
   for (const [hash, translated, source] of [
-    [sessionReplyHash, "# رد الجلسة\n\nنص.\n", "# Session reply\n"],
+    [sessionReplyHash, "# رد الجلسة\n\nافتح `shared/src/MediaSelectionGraph.kt:63`.\n", "# Session reply\n\nOpen `shared/src/MediaSelectionGraph.kt:63`.\n"],
     [sharedHash, "# رد مشترك\n\nنص مشترك.\n", "# Shared reply\n"],
     [clipboardHash, "# نص الحافظة\n\nنص.\n", "# Clipboard text\n"],
   ]) {
@@ -115,6 +121,7 @@ async function seedArchives() {
   await writeFile(join(filesRoot, fileHash, "source.md"), "# Original file\n\nEnglish file text.\n", "utf8")
   return {
     root,
+    projectRoot,
     skillsRoot,
     repliesRoot,
     filesRoot,
@@ -206,9 +213,19 @@ function connectEvents(url) {
 }
 
 test("serves the dashboard, state, and archived content pages", async (t) => {
-  const { root, skillsRoot, repliesRoot, filesRoot, settingsFile } = await seedArchives()
+  const { root, projectRoot, skillsRoot, repliesRoot, filesRoot, settingsFile } = await seedArchives()
   t.after(() => rm(root, { recursive: true, force: true }))
-  const dashboard = await new TrDashboard({ skillsRoot, repliesRoot, filesRoot, settingsFile }).start()
+  const openedFiles = []
+  const dashboard = await new TrDashboard({
+    skillsRoot,
+    repliesRoot,
+    filesRoot,
+    settingsFile,
+    openFile: async (request) => {
+      openedFiles.push(request)
+      return { opened: true, method: "test" }
+    },
+  }).start()
   t.after(() => dashboard.close())
 
   const homeResponse = await fetch(dashboard.url)
@@ -237,6 +254,14 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
   assert.match(html, /id="preview-copy"/)
   assert.match(html, /id="preview-toggle"/)
   assert.match(html, /id="focus-browser-toggle"/)
+  assert.match(html, /id="notify-toggle"/)
+  assert.match(html, /id="notify-permission"/)
+  assert.match(html, /id="notify-permission-button"/)
+  assert.match(html, /id="editor-template"/)
+  assert.match(html, /Translate is done/)
+  assert.match(html, /speechSynthesis/)
+  assert.match(html, /Notification\.requestPermission/)
+  assert.match(html, /notification\.onclick/)
   assert.match(html, /addEventListener\("focus"/)
   assert.match(html, /id="mode-toggle"/)
   assert.match(html, /data-view-mode="translated"/)
@@ -257,6 +282,8 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
     autoSelectLatest: true,
     previewBeforeTranslate: true,
     focusBrowserOnRun: true,
+    notifyOnFinish: true,
+    editorLinkTemplate: defaultEditorLinkTemplate,
   })
   assert.deepEqual(state.skills, [
     {
@@ -346,6 +373,50 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
   assert.match(originalReplyHtml, /Original reply/)
   assert.match(originalReplyHtml, /النص الأصلي/)
 
+  const sessionReplyResponse = await fetch(
+    new URL(`/content/reply/${sessionReplyHash}`, dashboard.url),
+  )
+  assert.equal(sessionReplyResponse.status, 200)
+  const sessionReplyHtml = await sessionReplyResponse.text()
+  assert.match(sessionReplyHtml, /class="file-link"/)
+  assert.match(sessionReplyHtml, /data-file="[^"]*shared\/src\/MediaSelectionGraph\.kt"/)
+  assert.match(sessionReplyHtml, /\/api\/open-file/)
+  assert.match(
+    sessionReplyHtml,
+    /jetbrains:\/\/studio\/navigate\/reference\?project=project&amp;path=shared\/src\/MediaSelectionGraph\.kt:63:1/,
+  )
+  const originalSessionReplyResponse = await fetch(
+    new URL(`/content/reply/${sessionReplyHash}/original`, dashboard.url),
+  )
+  assert.equal(originalSessionReplyResponse.status, 200)
+  assert.match(await originalSessionReplyResponse.text(), /class="file-link"/)
+
+  const openFileResponse = await fetch(new URL("/api/open-file", dashboard.url), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      file: join(projectRoot, "shared", "src", "MediaSelectionGraph.kt"),
+      line: 63,
+      column: 4,
+      projectDirectory: projectRoot,
+      href: "jetbrains://studio/navigate/reference?project=project&path=shared/src/MediaSelectionGraph.kt:63:4",
+    }),
+  })
+  assert.equal(openFileResponse.status, 200)
+  assert.deepEqual(await openFileResponse.json(), { ok: true, opened: true, method: "test" })
+  assert.equal(openedFiles.length, 1)
+  assert.equal(openedFiles[0].file, join(projectRoot, "shared", "src", "MediaSelectionGraph.kt"))
+  assert.equal(openedFiles[0].line, 63)
+  assert.equal(openedFiles[0].column, 4)
+  assert.equal(openedFiles[0].projectDirectory, projectRoot)
+  assert.equal(openedFiles[0].editorLinkTemplate, defaultEditorLinkTemplate)
+  const invalidOpenFile = await fetch(new URL("/api/open-file", dashboard.url), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  })
+  assert.equal(invalidOpenFile.status, 400)
+
   const savedResponse = await fetch(new URL("/api/settings", dashboard.url), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -354,6 +425,8 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
       defaultTab: "skills",
       autoSelectLatest: false,
       focusBrowserOnRun: false,
+      notifyOnFinish: false,
+      editorLinkTemplate: "idea://open?file={file}&line={line}",
     }),
   })
   assert.equal(savedResponse.status, 200)
@@ -363,6 +436,8 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
     autoSelectLatest: false,
     previewBeforeTranslate: true,
     focusBrowserOnRun: false,
+    notifyOnFinish: false,
+    editorLinkTemplate: "idea://open?file={file}&line={line}",
   })
   const updatedState = await (await fetch(new URL("/api/state", dashboard.url))).json()
   assert.deepEqual(updatedState.settings, {
@@ -371,7 +446,13 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
     autoSelectLatest: false,
     previewBeforeTranslate: true,
     focusBrowserOnRun: false,
+    notifyOnFinish: false,
+    editorLinkTemplate: "idea://open?file={file}&line={line}",
   })
+  const updatedReplyResponse = await fetch(
+    new URL(`/content/reply/${sessionReplyHash}`, dashboard.url),
+  )
+  assert.match(await updatedReplyResponse.text(), /idea:\/\/open\?file=/)
 
   const persisted = await new TrDashboard({
     skillsRoot,
@@ -387,12 +468,21 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
     autoSelectLatest: false,
     previewBeforeTranslate: true,
     focusBrowserOnRun: false,
+    notifyOnFinish: false,
+    editorLinkTemplate: "idea://open?file={file}&line={line}",
   })
 
   const invalidResponse = await fetch(new URL("/api/settings", dashboard.url), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ theme: "neon", defaultTab: "bad", autoSelectLatest: "yes", focusBrowserOnRun: "yes" }),
+    body: JSON.stringify({
+      theme: "neon",
+      defaultTab: "bad",
+      autoSelectLatest: "yes",
+      focusBrowserOnRun: "yes",
+      notifyOnFinish: "yes",
+      editorLinkTemplate: "javascript:alert(1)",
+    }),
   })
   assert.deepEqual(await invalidResponse.json(), {
     theme: "dark",
@@ -400,6 +490,8 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
     autoSelectLatest: true,
     previewBeforeTranslate: true,
     focusBrowserOnRun: true,
+    notifyOnFinish: true,
+    editorLinkTemplate: defaultEditorLinkTemplate,
   })
   for (const tab of ["sessions", "clipboard", "replies"]) {
     const tabResponse = await fetch(new URL("/api/settings", dashboard.url), {
@@ -432,9 +524,14 @@ test("streams loading and completion state over SSE to the open dashboard", asyn
   await events.waitFor((message) => message.active?.progress === 0.5, from)
 
   from = events.messages.length
-  dashboard.finish({ kind: "reply", id: replyHash })
+  dashboard.finish({ kind: "reply", id: replyHash, translated: true, title: "/tr" })
   await events.waitFor(
-    (message) => message.active === null && message.completed?.kind === "reply" && message.completed?.id === replyHash,
+    (message) =>
+      message.active === null &&
+      message.completed?.kind === "reply" &&
+      message.completed?.id === replyHash &&
+      message.completed?.translated === true &&
+      message.completed?.title === "/tr",
     from,
   )
 
@@ -489,7 +586,7 @@ test("asks the open dashboard to focus and handles acknowledgements", async (t) 
 })
 
 test("shows the original preview while an active translation is loading", async (t) => {
-  const { root, skillsRoot, repliesRoot, filesRoot, settingsFile } = await seedArchives()
+  const { root, projectRoot, skillsRoot, repliesRoot, filesRoot, settingsFile } = await seedArchives()
   t.after(() => rm(root, { recursive: true, force: true }))
   const dashboard = await new TrDashboard({ skillsRoot, repliesRoot, filesRoot, settingsFile }).start()
   t.after(() => dashboard.close())
@@ -504,7 +601,10 @@ test("shows the original preview while an active translation is loading", async 
     id: null,
     title: "/tr AGENTS.md",
     message: "جاري ترجمة الملف…",
-    original: { markdown: "# Original loading text\n\nEnglish paragraph with `code`.\n" },
+    original: {
+      markdown: "# Original loading text\n\nEnglish paragraph with `code`.\n\nOpen `shared/src/MediaSelectionGraph.kt:63`.\n",
+      projectDirectory: projectRoot,
+    },
   })
   await events.waitFor((message) => message.active?.hasOriginal === true, from)
 
@@ -520,6 +620,7 @@ test("shows the original preview while an active translation is loading", async 
   assert.match(originalHtml, /<html lang="en" dir="ltr">/)
   assert.match(originalHtml, /<h1>Original loading text<\/h1>/)
   assert.match(originalHtml, /<code>code<\/code>/)
+  assert.match(originalHtml, /class="file-link"[^>]*shared\/src\/MediaSelectionGraph\.kt:63/)
   assert.match(originalHtml, /النص الأصلي/)
 
   from = events.messages.length

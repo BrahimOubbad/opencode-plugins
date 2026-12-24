@@ -43,6 +43,7 @@ test("caches the last reply translation and reuses it without model calls", asyn
     archiveRoot,
     translate,
     retryDelayMs: 0,
+    projectDirectory: archiveRoot,
     onProgress: (event) => progress.push(event),
   }
 
@@ -70,6 +71,7 @@ test("caches the last reply translation and reuses it without model calls", asyn
   assert.equal(history.entries.length, 1)
   assert.equal(history.entries[0].sourceHash, first.sourceHash)
   assert.equal(history.entries[0].cached, false)
+  assert.equal(history.entries[0].projectDirectory, archiveRoot)
   assert.match(history.entries[0].preview, /^ARABIC/)
   assert.match(history.entries[0].preview, /Reply title/)
 
@@ -273,12 +275,14 @@ test("treats legacy history entries as replies and adds sessions when reopened",
     archiveRoot,
     translate,
     session: { id: "abcdef123456", title: "" },
+    projectDirectory: archiveRoot,
     retryDelayMs: 0,
   })
   assert.equal(reopened.cached, true)
   let updated = JSON.parse(await readFile(reopened.historyFile, "utf8"))
   assert.deepEqual(updated.entries[0].types, ["reply"])
   assert.deepEqual(updated.entries[0].sessions, [{ id: "abcdef123456", title: "abcdef12" }])
+  assert.equal(updated.entries[0].projectDirectory, archiveRoot)
 
   const titled = await translateReplyWithCache({
     markdown,

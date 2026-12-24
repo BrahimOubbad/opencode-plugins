@@ -83,6 +83,7 @@ test("previews, translates, caches, and re-translates Markdown files", async (t)
     filePath,
     baseDirs: [root],
     archiveRoot,
+    projectDirectory: root,
     translate,
     retryDelayMs: 0,
     onProgress: (event) => progress.push(event),
@@ -127,6 +128,7 @@ test("previews, translates, caches, and re-translates Markdown files", async (t)
   assert.equal(history.entries[0].sourceHash, first.sourceHash)
   assert.equal(history.entries[0].fileName, "AGENTS.md")
   assert.equal(history.entries[0].sourcePath, filePath)
+  assert.equal(history.entries[0].projectDirectory, root)
 
   const callsAfterFirst = translate.calls.length
   const cached = await translateMarkdownFileWithCache({

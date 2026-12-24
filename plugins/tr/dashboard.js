@@ -1,7 +1,7 @@
 import { createServer } from "node:http"
 import { readFile, readdir, stat } from "node:fs/promises"
 import { homedir } from "node:os"
-import { join, resolve, basename } from "node:path"
+import { dirname, join, resolve, basename } from "node:path"
 import {
   buildHtml,
   CHECK_ICON_SVG,
@@ -18,6 +18,12 @@ import {
 } from "./skill.js"
 import { defaultReplyArchiveRoot } from "./reply.js"
 import { defaultFileArchiveRoot } from "./file.js"
+import {
+  DEFAULT_EDITOR_LINK_TEMPLATE,
+  normalizeEditorLinkTemplate,
+  normalizeProjectDirectory,
+} from "./fileLinks.js"
+import { openFileInEditor } from "./editorOpen.js"
 
 const SKILL_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const SOURCE_HASH_PATTERN = /^[a-f0-9]{64}$/
@@ -29,6 +35,8 @@ const DEFAULT_SETTINGS = Object.freeze({
   autoSelectLatest: true,
   previewBeforeTranslate: true,
   focusBrowserOnRun: true,
+  notifyOnFinish: true,
+  editorLinkTemplate: DEFAULT_EDITOR_LINK_TEMPLATE,
 })
 
 function normalizeSettings(value) {
@@ -47,6 +55,11 @@ function normalizeSettings(value) {
       typeof value?.focusBrowserOnRun === "boolean"
         ? value.focusBrowserOnRun
         : DEFAULT_SETTINGS.focusBrowserOnRun,
+    notifyOnFinish:
+      typeof value?.notifyOnFinish === "boolean"
+        ? value.notifyOnFinish
+        : DEFAULT_SETTINGS.notifyOnFinish,
+    editorLinkTemplate: normalizeEditorLinkTemplate(value?.editorLinkTemplate),
   }
 }
 
@@ -434,6 +447,22 @@ button, input, select { font: inherit; }
 .setting:first-of-type { border-top: 0; padding-top: 4px; }
 .setting-title { display: block; color: var(--text-strong); font-size: 13px; font-weight: 650; margin-bottom: 7px; }
 .setting-help { margin: 5px 0 0; color: var(--muted); font-size: 11.5px; }
+.notify-permission { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; color: var(--muted); font-size: 11.5px; }
+.notify-permission[hidden] { display: none; }
+.notify-permission .btn { padding: 4px 10px; font-size: 11.5px; }
+.template-input {
+  width: 100%;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 7px 10px;
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  direction: ltr;
+  text-align: left;
+}
+.template-input:focus { outline: none; border-color: var(--accent-border); }
 .segment { display: inline-flex; gap: 4px; background: var(--bg); border: 1px solid var(--border); border-radius: 9px; padding: 3px; }
 .segment button {
   border: 0;
@@ -621,6 +650,26 @@ button, input, select { font: inherit; }
       </label>
     </div>
 
+    <div class="setting">
+      <label class="checkbox-row">
+        <input type="checkbox" id="notify-toggle">
+        <span>
+          <strong>التنبيه عند انتهاء الترجمة</strong>
+          <span>اعرض إشعار المتصفح وشغّل صوت «Translate is done» عند اكتمال ترجمة جديدة.</span>
+        </span>
+      </label>
+      <div class="notify-permission" id="notify-permission" hidden>
+        <span id="notify-permission-status"></span>
+        <button class="btn" id="notify-permission-button" type="button">تفعيل إشعارات المتصفح</button>
+      </div>
+    </div>
+
+    <div class="setting">
+      <label class="setting-title" for="editor-template">رابط فتح الملف في المحرر</label>
+      <input class="template-input" id="editor-template" type="text" spellcheck="false" autocomplete="off" dir="ltr" placeholder="jetbrains://studio/navigate/reference?project={project}&amp;path={relativePath}:{line}:{column}">
+      <p class="setting-help">المتغيرات: {file}، {relativePath}، {project}، {line}، {column}. يُفتح الملف افتراضياً في Android Studio عبر أداة المحرر، وعند تخصيص القالب يُفتح عبر مخطط النظام.</p>
+    </div>
+
     <div class="modal-foot">
       <span id="settings-status">تُحفظ التغييرات تلقائياً</span>
       <button class="btn" id="settings-done" type="button">تم</button>
@@ -630,7 +679,7 @@ button, input, select { font: inherit; }
 
 <script>
 (() => {
-  const DEFAULT_SETTINGS = { theme: "dark", defaultTab: "all", autoSelectLatest: true, previewBeforeTranslate: true, focusBrowserOnRun: true };
+  const DEFAULT_SETTINGS = { theme: "dark", defaultTab: "all", autoSelectLatest: true, previewBeforeTranslate: true, focusBrowserOnRun: true, notifyOnFinish: true, editorLinkTemplate: ${jsonForScript(DEFAULT_EDITOR_LINK_TEMPLATE)} };
   const sessionsGroup = document.getElementById("sessions-group");
   const skillsGroup = document.getElementById("skills-group");
   const filesGroup = document.getElementById("files-group");
@@ -683,6 +732,11 @@ button, input, select { font: inherit; }
   const autoSelect = document.getElementById("auto-select");
   const previewToggle = document.getElementById("preview-toggle");
   const focusBrowserToggle = document.getElementById("focus-browser-toggle");
+  const notifyToggle = document.getElementById("notify-toggle");
+  const notifyPermission = document.getElementById("notify-permission");
+  const notifyPermissionStatus = document.getElementById("notify-permission-status");
+  const notifyPermissionButton = document.getElementById("notify-permission-button");
+  const editorTemplate = document.getElementById("editor-template");
 
   const state = { skills: [], files: [], replies: [], clipboard: [], sessions: [], active: null, completed: null, preview: null, settings: { ...DEFAULT_SETTINGS } };
   let settings = { ...DEFAULT_SETTINGS };
@@ -692,6 +746,7 @@ button, input, select { font: inherit; }
   let selectedSessionKey = null;
   let viewMode = "translated";
   let lastCompletedKey = null;
+  let completedInitialized = false;
   let initialized = false;
   let settingsLoaded = false;
   let previewId = null;
@@ -779,6 +834,162 @@ button, input, select { font: inherit; }
       .join("، ");
   };
 
+  const notifySupported =
+    typeof window !== "undefined" &&
+    "Notification" in window &&
+    typeof window.Notification === "function";
+  let audioContext = null;
+
+  const getAudioContext = () => {
+    const AudioContextCtor = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextCtor) return null;
+    if (!audioContext) {
+      try {
+        audioContext = new AudioContextCtor();
+      } catch {
+        audioContext = null;
+      }
+    }
+    return audioContext;
+  };
+
+  const unlockAudio = () => {
+    const context = getAudioContext();
+    if (context && context.state === "suspended") {
+      try {
+        context.resume().catch(() => {});
+      } catch {}
+    }
+  };
+
+  const refreshNotifyPermission = () => {
+    if (!notifyPermission || !notifyPermissionStatus || !notifyPermissionButton) return;
+    if (!notifySupported) {
+      notifyPermission.hidden = false;
+      notifyPermissionStatus.textContent = "المتصفح لا يدعم إشعارات سطح المكتب؛ سيُستخدم الصوت فقط.";
+      notifyPermissionButton.hidden = true;
+      return;
+    }
+    const permission = Notification.permission;
+    notifyPermission.hidden = false;
+    if (permission === "granted") {
+      notifyPermissionStatus.textContent = "إشعارات المتصفح مفعّلة.";
+      notifyPermissionButton.hidden = true;
+    } else if (permission === "denied") {
+      notifyPermissionStatus.textContent = "إشعارات المتصفح محظورة من إعدادات المتصفح.";
+      notifyPermissionButton.hidden = true;
+    } else {
+      notifyPermissionStatus.textContent = "لم يتم منح إذن الإشعارات بعد.";
+      notifyPermissionButton.hidden = false;
+      notifyPermissionButton.disabled = false;
+    }
+  };
+
+  const requestNotifyPermission = () => {
+    if (!notifySupported || Notification.permission !== "default") {
+      refreshNotifyPermission();
+      return Promise.resolve(notifySupported ? Notification.permission : "unsupported");
+    }
+    try {
+      return Promise.resolve(Notification.requestPermission()).then(
+        () => {
+          refreshNotifyPermission();
+          return Notification.permission;
+        },
+        () => {
+          refreshNotifyPermission();
+          return Notification.permission;
+        },
+      );
+    } catch {
+      refreshNotifyPermission();
+      return Promise.resolve(Notification.permission);
+    }
+  };
+
+  const playFallbackChime = () => {
+    const context = getAudioContext();
+    if (!context) return;
+    try {
+      if (context.state === "suspended") context.resume().catch(() => {});
+      const now = context.currentTime;
+      [0, 0.2].forEach((offset, index) => {
+        const oscillator = context.createOscillator();
+        const gain = context.createGain();
+        oscillator.type = "sine";
+        oscillator.frequency.value = index === 0 ? 880 : 1320;
+        gain.gain.setValueAtTime(0.0001, now + offset);
+        gain.gain.exponentialRampToValueAtTime(0.2, now + offset + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.18);
+        oscillator.connect(gain);
+        gain.connect(context.destination);
+        oscillator.start(now + offset);
+        oscillator.stop(now + offset + 0.2);
+      });
+    } catch {}
+  };
+
+  const speakTranslateDone = () => {
+    const phrase = "Translate is done";
+    if (
+      typeof window.speechSynthesis !== "undefined" &&
+      typeof window.SpeechSynthesisUtterance === "function"
+    ) {
+      try {
+        window.speechSynthesis.cancel();
+        const utterance = new window.SpeechSynthesisUtterance(phrase);
+        utterance.lang = "en-US";
+        utterance.rate = 1;
+        utterance.pitch = 1;
+        const voices =
+          typeof window.speechSynthesis.getVoices === "function"
+            ? window.speechSynthesis.getVoices()
+            : [];
+        const englishVoice = voices.find((voice) => /^en([-_]|$)/i.test(voice.lang || ""));
+        if (englishVoice) utterance.voice = englishVoice;
+        window.speechSynthesis.speak(utterance);
+        return;
+      } catch {
+        // Fall back to a short chime below.
+      }
+    }
+    playFallbackChime();
+  };
+
+  const openCompletedTranslation = (completed) => {
+    if (!completed || !completed.id) return;
+    let kind = completed.kind || "reply";
+    const id = completed.id;
+    if (!has(kind, id) && kind === "reply" && has("clipboard", id)) {
+      kind = "clipboard";
+    }
+    if (!has(kind, id)) return;
+    select(kind, id);
+  };
+
+  const notifyTranslationDone = (completed) => {
+    if (!completed || settings.notifyOnFinish === false) return;
+    const title = typeof completed.title === "string" && completed.title ? completed.title : "/tr";
+    if (notifySupported && Notification.permission === "granted") {
+      try {
+        const notification = new Notification("Translate is done", {
+          body: title,
+          tag: "tr-translate-done",
+        });
+        notification.onclick = () => {
+          try {
+            window.focus();
+          } catch {}
+          openCompletedTranslation(completed);
+          try {
+            notification.close();
+          } catch {}
+        };
+      } catch {}
+    }
+    speakTranslateDone();
+  };
+
   const applySettings = (next) => {
     settings = { ...DEFAULT_SETTINGS, ...(next || {}) };
     document.documentElement.dataset.theme = resolvedTheme(settings.theme);
@@ -795,6 +1006,11 @@ button, input, select { font: inherit; }
     autoSelect.checked = settings.autoSelectLatest !== false;
     previewToggle.checked = settings.previewBeforeTranslate !== false;
     focusBrowserToggle.checked = settings.focusBrowserOnRun !== false;
+    notifyToggle.checked = settings.notifyOnFinish !== false;
+    if (document.activeElement !== editorTemplate) {
+      editorTemplate.value = settings.editorLinkTemplate || DEFAULT_SETTINGS.editorLinkTemplate;
+    }
+    refreshNotifyPermission();
   };
 
   const renderTabs = () => {
@@ -1378,28 +1594,22 @@ button, input, select { font: inherit; }
       } else if (fromHash && has(fromHash.kind, fromHash.id)) {
         selected = fromHash;
       }
+      if (settings.notifyOnFinish !== false) requestNotifyPermission();
     }
 
     renderLoading();
     renderPreview();
 
+    const completedIsInitial = !completedInitialized;
     if (state.completed && state.completed.key !== lastCompletedKey) {
-      lastCompletedKey = state.completed.key;
-      if (settings.autoSelectLatest !== false) {
-        let completedKind = state.completed.kind || "reply";
-        const completedId = state.completed.id;
-        if (
-          !has(completedKind, completedId) &&
-          completedKind === "reply" &&
-          has("clipboard", completedId)
-        ) {
-          completedKind = "clipboard";
-        }
-        if (has(completedKind, completedId)) {
-          select(completedKind, completedId);
-        }
+      const completed = state.completed;
+      lastCompletedKey = completed.key;
+      if (settings.autoSelectLatest !== false) openCompletedTranslation(completed);
+      if (!completedIsInitial && completed.translated === true) {
+        notifyTranslationDone(completed);
       }
     }
+    completedInitialized = true;
     if (!selected) {
       if (!selectedSessionKey) {
         const recent = mostRecent();
@@ -1485,6 +1695,7 @@ button, input, select { font: inherit; }
   const openSettings = () => {
     settingsModal.hidden = false;
     settingsStatus.textContent = "تُحفظ التغييرات تلقائياً";
+    refreshNotifyPermission();
   };
   const closeSettings = () => {
     settingsModal.hidden = true;
@@ -1519,6 +1730,19 @@ button, input, select { font: inherit; }
   focusBrowserToggle.addEventListener("change", () =>
     saveSettings({ focusBrowserOnRun: focusBrowserToggle.checked }),
   );
+  notifyToggle.addEventListener("change", () => {
+    saveSettings({ notifyOnFinish: notifyToggle.checked });
+    if (notifyToggle.checked) requestNotifyPermission();
+  });
+  notifyPermissionButton.addEventListener("click", () => {
+    requestNotifyPermission();
+  });
+  editorTemplate.addEventListener("change", () => {
+    saveSettings({ editorLinkTemplate: editorTemplate.value.trim() });
+  });
+  editorTemplate.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") editorTemplate.blur();
+  });
   previewConfirm.addEventListener("click", () => respondPreview("translate"));
   previewCancel.addEventListener("click", () => respondPreview("cancel"));
   previewCopy.addEventListener("click", copyPreviewMarkdown);
@@ -1562,6 +1786,16 @@ button, input, select { font: inherit; }
       select(fromHash.kind, fromHash.id);
     }
   });
+
+  let interactionHandled = false;
+  const handleFirstInteraction = () => {
+    if (interactionHandled) return;
+    interactionHandled = true;
+    unlockAudio();
+    if (settings.notifyOnFinish !== false) requestNotifyPermission();
+  };
+  window.addEventListener("pointerdown", handleFirstInteraction);
+  window.addEventListener("keydown", handleFirstInteraction);
 
   applySettings(settings);
   const events = new EventSource("/events");
@@ -1687,6 +1921,42 @@ function buildSessionSummaries(replies) {
   return result
 }
 
+async function readHistoryEntry(archiveRoot, hash) {
+  try {
+    const history = JSON.parse(await readFile(join(archiveRoot, "history.json"), "utf8"))
+    const entries = Array.isArray(history?.entries) ? history.entries : []
+    return entries.find((entry) => entry?.sourceHash === hash) ?? null
+  } catch {
+    return null
+  }
+}
+
+async function replyProjectDirectory(archiveRoot, hash) {
+  const entry = await readHistoryEntry(archiveRoot, hash)
+  return normalizeProjectDirectory(entry?.projectDirectory)
+}
+
+async function fileProjectDirectory(archiveRoot, hash) {
+  const entry = await readHistoryEntry(archiveRoot, hash)
+  return (
+    normalizeProjectDirectory(entry?.projectDirectory) ||
+    (typeof entry?.sourcePath === "string" && entry.sourcePath
+      ? normalizeProjectDirectory(dirname(entry.sourcePath))
+      : null)
+  )
+}
+
+async function manifestProjectDirectory(archiveRoot, skillId) {
+  try {
+    const manifest = JSON.parse(
+      await readFile(join(archiveRoot, skillId, "manifest.json"), "utf8"),
+    )
+    return normalizeProjectDirectory(manifest?.projectDirectory)
+  } catch {
+    return null
+  }
+}
+
 function sendHtml(response, status, body) {
   response.writeHead(status, {
     "Content-Type": "text/html; charset=utf-8",
@@ -1732,8 +2002,10 @@ export class TrDashboard {
     this.originalFileHtmlCache = new Map()
     this.originalSkillCache = new Map()
     this.originalReplyCache = new Map()
+    this.skillHtmlCache = new Map()
     this.previewHtmlCache = new Map()
     this.skillSourceOptions = Array.isArray(options.skillSourceRoots) ? { roots: options.skillSourceRoots } : {}
+    this.openFile = typeof options.openFile === "function" ? options.openFile : openFileInEditor
     this.broadcastChain = Promise.resolve()
     this.heartbeat = null
     this.focusRequests = new Map()
@@ -1751,7 +2023,18 @@ export class TrDashboard {
   async saveSettings(settings) {
     const normalized = normalizeSettings(settings)
     await atomicWrite(this.settingsFile, `${JSON.stringify(normalized, null, 2)}\n`)
+    this.clearRenderCaches()
     return normalized
+  }
+
+  clearRenderCaches() {
+    this.replyHtmlCache.clear()
+    this.fileHtmlCache.clear()
+    this.originalFileHtmlCache.clear()
+    this.originalSkillCache.clear()
+    this.originalReplyCache.clear()
+    this.skillHtmlCache.clear()
+    this.previewHtmlCache.clear()
   }
 
   async start() {
@@ -1855,8 +2138,9 @@ export class TrDashboard {
     this.activeOriginal = null
     this.activeOriginalHtml = null
     if (original && typeof original === "object") {
+      const projectDirectory = normalizeProjectDirectory(original.projectDirectory)
       if (typeof original.markdown === "string" && original.markdown.trim()) {
-        this.activeOriginal = { markdown: original.markdown }
+        this.activeOriginal = { markdown: original.markdown, projectDirectory }
       } else if (Array.isArray(original.files)) {
         const files = original.files
           .filter(
@@ -1868,6 +2152,7 @@ export class TrDashboard {
           this.activeOriginal = {
             skillId: typeof original.skillId === "string" ? original.skillId : active.id || "",
             files,
+            projectDirectory,
           }
         }
       }
@@ -1879,10 +2164,15 @@ export class TrDashboard {
   async activeOriginalPage() {
     if (!this.activeOriginal) return null
     if (this.activeOriginalHtml) return this.activeOriginalHtml
+    const renderOptions = {
+      projectDirectory: this.activeOriginal.projectDirectory,
+      editorLinkTemplate: this.settings.editorLinkTemplate,
+    }
     if (typeof this.activeOriginal.markdown === "string") {
       const markdown = this.activeOriginal.markdown
       const dir = detectMarkdownDirection(markdown)
       const html = await buildHtml(markdown, {
+        ...renderOptions,
         dir,
         lang: dir === "ltr" ? "en" : "ar",
         title: "النص الأصلي",
@@ -1895,10 +2185,14 @@ export class TrDashboard {
       const dir = detectMarkdownDirection(file.markdown)
       return { ...file, dir, lang: dir === "ltr" ? "en" : "ar" }
     })
-    const html = (await buildSkillHtml({ skillId, files })).replace(
-      " — الترجمة العربية</title>",
-      " — النص الأصلي</title>",
-    )
+    const html = (
+      await buildSkillHtml({
+        skillId,
+        files,
+        projectDirectory: renderOptions.projectDirectory,
+        editorLinkTemplate: renderOptions.editorLinkTemplate,
+      })
+    ).replace(" — الترجمة العربية</title>", " — النص الأصلي</title>")
     this.activeOriginalHtml = html
     return html
   }
@@ -1950,6 +2244,10 @@ export class TrDashboard {
     if (result?.kind === "file" && result.id) {
       this.fileHtmlCache.delete(result.id)
       this.originalFileHtmlCache.delete(result.id)
+    }
+    if (result?.kind === "skill" && result.id) {
+      this.skillHtmlCache.delete(result.id)
+      this.originalSkillCache.delete(result.id)
     }
     this.completed = {
       ...result,
@@ -2043,11 +2341,19 @@ export class TrDashboard {
 
   async originalSkillHtml(skillId) {
     if (this.originalSkillCache.has(skillId)) return this.originalSkillCache.get(skillId)
+    const projectDirectory = await manifestProjectDirectory(this.skillsRoot, skillId)
     const files = (await this.loadOriginalSkillFiles(skillId)).map((file) => {
       const dir = detectMarkdownDirection(file.markdown)
       return { ...file, dir, lang: dir === "ltr" ? "en" : "ar" }
     })
-    const html = (await buildSkillHtml({ skillId, files })).replace(
+    const html = (
+      await buildSkillHtml({
+        skillId,
+        files,
+        projectDirectory,
+        editorLinkTemplate: this.settings.editorLinkTemplate,
+      })
+    ).replace(
       `<title>@${skillId} — الترجمة العربية</title>`,
       `<title>@${skillId} — النص الأصلي</title>`,
     )
@@ -2055,11 +2361,47 @@ export class TrDashboard {
     return html
   }
 
+  async archivedSkillHtml(skillId) {
+    if (this.skillHtmlCache.has(skillId)) return this.skillHtmlCache.get(skillId)
+    try {
+      const projectDirectory = await manifestProjectDirectory(this.skillsRoot, skillId)
+      const files = await collectSkillFiles(join(this.skillsRoot, skillId, "translations"))
+      if (files.length > 0) {
+        const pages = await Promise.all(
+          files.map(async (file) => ({
+            path: file.path,
+            markdown: await readFile(file.absolutePath, "utf8"),
+          })),
+        )
+        const html = await buildSkillHtml({
+          skillId,
+          files: pages,
+          projectDirectory,
+          editorLinkTemplate: this.settings.editorLinkTemplate,
+        })
+        this.skillHtmlCache.set(skillId, html)
+        return html
+      }
+    } catch {
+      // Fall back to the prebuilt page below.
+    }
+    const html = await readFile(join(this.skillsRoot, skillId, "html", "latest.html"), "utf8")
+    this.skillHtmlCache.set(skillId, html)
+    return html
+  }
+
   async originalReplyHtml(hash) {
     if (this.originalReplyCache.has(hash)) return this.originalReplyCache.get(hash)
     const source = await readFile(join(this.repliesRoot, hash, "source.md"), "utf8")
     const dir = detectMarkdownDirection(source)
-    const html = await buildHtml(source, { dir, lang: dir === "ltr" ? "en" : "ar", title: "النص الأصلي" })
+    const projectDirectory = await replyProjectDirectory(this.repliesRoot, hash)
+    const html = await buildHtml(source, {
+      dir,
+      lang: dir === "ltr" ? "en" : "ar",
+      title: "النص الأصلي",
+      projectDirectory,
+      editorLinkTemplate: this.settings.editorLinkTemplate,
+    })
     this.originalReplyCache.set(hash, html)
     return html
   }
@@ -2209,6 +2551,7 @@ export class TrDashboard {
     const preview = this.preview
       ? {
           ...this.preview,
+          projectDirectory: undefined,
           source: undefined,
           files: Array.isArray(this.preview.files)
             ? this.preview.files.map((file) => ({ path: file.path, meta: file.meta }))
@@ -2242,6 +2585,33 @@ export class TrDashboard {
         }
       } catch (error) {
         sendJson(response, 400, { error: error instanceof Error ? error.message : "Invalid preview response" })
+      }
+      return
+    }
+    if (request.method === "POST" && url.pathname === "/api/open-file") {
+      try {
+        const body = await readJsonBody(request)
+        const file = typeof body.file === "string" ? body.file.trim() : ""
+        if (!file) {
+          sendJson(response, 400, { error: "Missing file path" })
+          return
+        }
+        const result = await this.openFile({
+          file,
+          line: Number.parseInt(body.line, 10) || 1,
+          column: Number.parseInt(body.column, 10) || 1,
+          projectDirectory:
+            typeof body.projectDirectory === "string" ? body.projectDirectory : "",
+          href: typeof body.href === "string" ? body.href : "",
+          editorLinkTemplate: this.settings.editorLinkTemplate,
+        })
+        if (!result || result.opened === false) {
+          sendJson(response, 502, { ok: false, ...(result || {}) })
+        } else {
+          sendJson(response, 200, { ok: true, ...result })
+        }
+      } catch (error) {
+        sendJson(response, 400, { error: error instanceof Error ? error.message : "Invalid request" })
       }
       return
     }
@@ -2324,6 +2694,8 @@ export class TrDashboard {
             dir,
             lang: dir === "ltr" ? "en" : "ar",
             title: "معاينة النص الأصلي",
+            projectDirectory: this.preview?.projectDirectory,
+            editorLinkTemplate: this.settings.editorLinkTemplate,
           })
           this.previewHtmlCache.set(cacheKey, html)
         }
@@ -2357,8 +2729,7 @@ export class TrDashboard {
         if (original) {
           sendHtml(response, 200, await this.originalSkillHtml(skillId))
         } else {
-          const html = await readFile(join(this.skillsRoot, skillId, "html", "latest.html"), "utf8")
-          sendHtml(response, 200, html)
+          sendHtml(response, 200, await this.archivedSkillHtml(skillId))
         }
       } catch {
         sendNotFound(response)
@@ -2380,7 +2751,11 @@ export class TrDashboard {
           let html = this.replyHtmlCache.get(hash)
           if (!html) {
             const markdown = await readFile(join(this.repliesRoot, hash, "translation.md"), "utf8")
-            html = await buildHtml(markdown)
+            const projectDirectory = await replyProjectDirectory(this.repliesRoot, hash)
+            html = await buildHtml(markdown, {
+              projectDirectory,
+              editorLinkTemplate: this.settings.editorLinkTemplate,
+            })
             this.replyHtmlCache.set(hash, html)
           }
           sendHtml(response, 200, html)
@@ -2399,6 +2774,7 @@ export class TrDashboard {
         return
       }
       try {
+        const projectDirectory = await fileProjectDirectory(this.filesRoot, hash)
         if (original) {
           let html = this.originalFileHtmlCache.get(hash)
           if (!html) {
@@ -2408,6 +2784,8 @@ export class TrDashboard {
               dir,
               lang: dir === "ltr" ? "en" : "ar",
               title: "النص الأصلي",
+              projectDirectory,
+              editorLinkTemplate: this.settings.editorLinkTemplate,
             })
             this.originalFileHtmlCache.set(hash, html)
           }
@@ -2416,7 +2794,10 @@ export class TrDashboard {
           let html = this.fileHtmlCache.get(hash)
           if (!html) {
             const markdown = await readFile(join(this.filesRoot, hash, "translation.md"), "utf8")
-            html = await buildHtml(markdown)
+            html = await buildHtml(markdown, {
+              projectDirectory,
+              editorLinkTemplate: this.settings.editorLinkTemplate,
+            })
             this.fileHtmlCache.set(hash, html)
           }
           sendHtml(response, 200, html)
