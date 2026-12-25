@@ -54,8 +54,10 @@ self-contained with its own `package.json`, lockfile, tests, and runtime depende
   `/api/prompts` (`GET`/`POST` and `PUT`/`DELETE /api/prompts/<id>`),
   `/content/skill/<id>[/original]`, `/content/reply/<hash>[/original]`, and
   `/content/file/<hash>[/original]`. State exposes `sessions` grouped from reply history and a
-  separate `clipboard` list; the dashboard has `sessions` and `clipboard` tabs (clips use the reply
-  content route).
+  separate `clipboard` list; the dashboard has `sessions`, `prompts`, and `clipboard` tabs (clips use
+  the reply content route). The dashboard UI is English LTR (`<html lang="en" dir="ltr">`) with a
+  shadcn/ui-inspired vanilla CSS token system (no React/build step, offline assets only); rendered
+  translation content stays direction-aware (Arabic RTL, English LTR, code LTR).
 - `TRANSLATION_MODEL` in `lib.js` is `providerID: "opencode-go"`, `id: "deepseek-v4.1-flash"`;
   update README requirements if changed.
 
@@ -68,7 +70,7 @@ self-contained with its own `package.json`, lockfile, tests, and runtime depende
   code blocks.
 - **Preview before model calls.** New reply/skill translations call `confirmPreview` when settings
   `previewBeforeTranslate` is true. Cache hits skip preview. Preview pages are rendered Markdown,
-  never raw `<pre>` text, and expose `نسخ Markdown` copy support.
+  never raw `<pre>` text, and expose `Copy Markdown` copy support.
 - **Direction:** translated pages are RTL Arabic; original and pre-translation previews detect source
   direction (`detectMarkdownDirection`) and render English as LTR. Code blocks stay LTR.
 - **Loading preview:** while a `/tr` job is active, the dashboard shows the job's original Markdown
@@ -85,9 +87,9 @@ self-contained with its own `package.json`, lockfile, tests, and runtime depende
   `ARCHIVE_VERSION`/`REPLY_ARCHIVE_VERSION` (and `FILE_ARCHIVE_VERSION` in `file.js`).
 - **Reply categories & sessions:** reply history entries keep `types` (`reply`/`clipboard`) and
   `sessions` (`{id,title}` snapshots). Legacy entries without `types` are replies without a session
-  (shown under `بدون جلسة`); reopening a cached entry adds the current session without duplicating
+  (shown under `No session`); reopening a cached entry adds the current session without duplicating
   the archive. Session grouping is derived from the existing 50-entry reply history, not a separate
-  archive. Inline text has no session and lives under **الحافظة**.
+  archive. Inline text has no session and lives under **Clipboard**.
 - **Completion notification:** `/tr` passes `translated` (true only for a newly run translation,
   never cache hits/cancellations/failures) and a job `title` to `dashboard.finish()`. The dashboard
   tab uses browser `Notification` and `speechSynthesis` for **Translate is done** when the persisted
@@ -115,7 +117,7 @@ self-contained with its own `package.json`, lockfile, tests, and runtime depende
   `/content/prompt/<id>` renders Markdown. Keep unsaved editor drafts intact across unrelated SSE
   updates and do not auto-select a translation while the prompt editor is open.
 - **Offline output:** generated pages must not load CDN/network assets. Skill archives store original
-  Markdown under `sources/`; replies and Markdown files store `source.md` so the **الترجمة / الأصل**
+  Markdown under `sources/`; replies and Markdown files store `source.md` so the **Translation / Original**
   toggle works offline. Older archives without saved sources fall back to the installed skill or
   disable original for replies/files.
 - **Settings:** dashboard server settings are in `state.settings`; UI changes are persisted via

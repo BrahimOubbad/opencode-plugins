@@ -232,6 +232,9 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
   const homeResponse = await fetch(dashboard.url)
   assert.equal(homeResponse.status, 200)
   const html = await homeResponse.text()
+  assert.match(html, /<html lang="en" dir="ltr" data-theme="dark">/)
+  assert.match(html, /<title>\/tr Translation Center<\/title>/)
+  assert.match(html, /--background: #09090b/)
   assert.match(html, /id="loading-strip"/)
   assert.match(html, /id="skills-list"/)
   assert.match(html, /id="files-list"/)
@@ -241,7 +244,7 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
   assert.match(html, /id="session-panel"/)
   assert.match(html, /data-tab="sessions"/)
   assert.match(html, /data-tab="clipboard"/)
-  assert.match(html, /data-tab="prompts"[^>]*>المطالبات/)
+  assert.match(html, /data-tab="prompts"[^>]*>Prompts/)
   assert.match(html, /data-tab="files"/)
   assert.match(html, /data-tab-value="sessions"/)
   assert.match(html, /data-tab-value="clipboard"/)
@@ -255,9 +258,9 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
   assert.match(html, /id="prompt-copy"/)
   assert.match(html, /id="prompt-edit"/)
   assert.match(html, /id="prompt-delete"/)
-  assert.match(html, /data-tab-value="all">الكل/)
-  assert.match(html, /data-tab="sessions"[^>]*>الجلسات/)
-  assert.match(html, /data-tab="clipboard"[^>]*>الحافظة/)
+  assert.match(html, /data-tab-value="all">All/)
+  assert.match(html, /data-tab="sessions"[^>]*>Sessions/)
+  assert.match(html, /data-tab="clipboard"[^>]*>Clipboard/)
   assert.match(html, /id="settings-modal"/)
   assert.match(html, /id="theme-options"/)
   assert.match(html, /id="tab-options"/)
@@ -342,7 +345,7 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
     },
     {
       id: null,
-      title: "بدون جلسة",
+      title: "No session",
       count: 1,
       lastActivity: "2026-12-23T13:05:00.000Z",
     },
@@ -367,7 +370,7 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
   assert.equal(originalSkillResponse.status, 200)
   const originalSkillHtml = await originalSkillResponse.text()
   assert.match(originalSkillHtml, /Original skill/)
-  assert.match(originalSkillHtml, /النص الأصلي/)
+  assert.match(originalSkillHtml, /— Original<\/title>/)
   assert.match(originalSkillHtml, /data-skill-page="SKILL\.md" dir="ltr" lang="en"/)
 
   const replyResponse = await fetch(new URL(`/content/reply/${replyHash}`, dashboard.url))
@@ -384,7 +387,7 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
   const originalReplyHtml = await originalReplyResponse.text()
   assert.match(originalReplyHtml, /<html lang="en" dir="ltr">/)
   assert.match(originalReplyHtml, /Original reply/)
-  assert.match(originalReplyHtml, /النص الأصلي/)
+  assert.match(originalReplyHtml, /Original source/)
 
   const sessionReplyResponse = await fetch(
     new URL(`/content/reply/${sessionReplyHash}`, dashboard.url),
@@ -708,7 +711,7 @@ test("shows the original preview while an active translation is loading", async 
   assert.match(originalHtml, /<h1>Original loading text<\/h1>/)
   assert.match(originalHtml, /<code>code<\/code>/)
   assert.match(originalHtml, /class="file-link"[^>]*shared\/src\/MediaSelectionGraph\.kt:63/)
-  assert.match(originalHtml, /النص الأصلي/)
+  assert.match(originalHtml, /Original source/)
 
   from = events.messages.length
   dashboard.update({ message: "نصف الطريق", progress: 0.5 })
@@ -743,7 +746,7 @@ test("shows the original preview while an active translation is loading", async 
   assert.match(skillOriginalHtml, /data-skill-page="SKILL\.md" dir="ltr" lang="en"/)
   assert.match(skillOriginalHtml, /Skill original/)
   assert.match(skillOriginalHtml, /data-skill-link="references\/guide\.md"/)
-  assert.match(skillOriginalHtml, /النص الأصلي/)
+  assert.match(skillOriginalHtml, /— Original<\/title>/)
 
   dashboard.fail()
   assert.equal((await fetch(new URL("/api/active/original", dashboard.url))).status, 404)
@@ -772,7 +775,7 @@ test("waits for preview confirmation or cancellation before translation", async 
   const previewHtml = await previewPageResponse.text()
   assert.match(previewHtml, /<html lang="en" dir="ltr">/)
   assert.match(previewHtml, /<p>Original text before translation<\/p>/)
-  assert.match(previewHtml, /معاينة النص الأصلي/)
+  assert.match(previewHtml, /Original preview/)
   const previewMarkdownResponse = await fetch(
     new URL(`/api/preview/markdown?id=${encodeURIComponent(stateWithPreview.preview.id)}&index=0`, dashboard.url),
   )

@@ -1011,7 +1011,7 @@ function buildNavigationScript(skillId, defaultPage, pageMarkdowns) {
     for (const [pagePath, element] of pages) element.hidden = pagePath !== path;
     for (const link of links) link.classList.toggle("active", link.dataset.skillLink === path);
     if (currentPath) currentPath.textContent = path;
-    document.title = "@" + skillId + " — " + path + " — الترجمة العربية";
+    document.title = "@" + skillId + " — " + path + " — Translation";
     if (layout) layout.classList.remove("sidebar-open");
     if (updateHash && window.location.hash !== "#page=" + encodeURIComponent(path)) {
       window.location.hash = "#page=" + encodeURIComponent(path);
@@ -1075,12 +1075,12 @@ function buildNavigationScript(skillId, defaultPage, pageMarkdowns) {
       const markdown = pageMarkdowns[applicationPage] || "";
       const copied = await copyText(markdown);
       copyButton.innerHTML = copied ? checkIcon : copyIcon;
-      copyButton.title = copied ? "تم النسخ" : "تعذر النسخ";
+      copyButton.title = copied ? "Copied" : "Copy failed";
       copyButton.setAttribute("aria-label", copyButton.title);
       setTimeout(() => {
         copyButton.innerHTML = copyIcon;
-        copyButton.title = "نسخ Markdown";
-        copyButton.setAttribute("aria-label", "نسخ Markdown");
+        copyButton.title = "Copy Markdown";
+        copyButton.setAttribute("aria-label", "Copy Markdown");
       }, 1600);
     });
   }
@@ -1145,24 +1145,24 @@ export async function buildSkillHtml({ skillId, files, projectDirectory, editorL
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<title>@${safeSkillId} — الترجمة العربية</title>
+<title>@${safeSkillId} — Translation</title>
 <style>${PAGE_STYLE}${SKILL_PAGE_STYLE}</style>
 </head>
 <body>
 <div class="skill-layout" id="skill-layout">
-<aside class="skill-sidebar" id="skill-sidebar" aria-label="ملفات المهارة">
+<aside class="skill-sidebar" id="skill-sidebar" aria-label="Skill files">
 <div class="sidebar-header">
 <div class="sidebar-skill-name" dir="ltr">@${safeSkillId}</div>
-<div class="sidebar-skill-label">الملفات المترجمة</div>
+<div class="sidebar-skill-label">Translated files</div>
 </div>
 <nav class="skill-tree">${sidebar}</nav>
 </aside>
 <main class="skill-main">
 <header class="skill-topbar">
-<button class="sidebar-toggle" type="button" aria-label="تبديل قائمة الملفات" aria-controls="skill-sidebar">☰</button>
+<button class="sidebar-toggle" type="button" aria-label="Toggle file list" aria-controls="skill-sidebar">☰</button>
 <div class="skill-title" dir="ltr">@${safeSkillId}</div>
 <div class="current-path" id="current-path" dir="ltr">${escapeHtml(defaultPage)}</div>
-<button class="copy-page-btn" id="copy-page-md" type="button" title="نسخ Markdown" aria-label="نسخ Markdown">${COPY_ICON_SVG}</button>
+<button class="copy-page-btn" id="copy-page-md" type="button" title="Copy Markdown" aria-label="Copy Markdown">${COPY_ICON_SVG}</button>
 </header>
 <div class="skill-pages">
 ${pagesHtml}

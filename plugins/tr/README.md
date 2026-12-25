@@ -7,15 +7,16 @@ page with syntax-highlighted code.
 ## Features
 
 - `/tr` translates the last assistant reply to Arabic, records the originating OpenCode session, caches the translation, and appends it to local reply history.
-- `/tr <text>` translates inline Markdown text (single or multi-line) directly and files it under **الحافظة** (Clipboard); `/tr --force <text>` forces re-translation.
+- `/tr <text>` translates inline Markdown text (single or multi-line) directly and files it under **Clipboard**; `/tr --force <text>` forces re-translation.
 - `/tr path/to/file.md` (for example `/tr AGENTS.md`) translates a Markdown file relative to the current project directory or by absolute/quoted path; `/tr --force file.md` forces re-translation.
 - `/tr @skill-name` translates an installed skill folder (for example `/tr @jetpack-compose-performance`) into a multi-page Arabic HTML viewer.
 - A single browser translation center lists all translated skills, Markdown files, replies, sessions, clipboard text, and saved prompts in one page; selecting an item shows it in the main pane.
-- A global **المطالبات** section saves reusable Markdown prompts with title/body/timestamps, add/edit/delete, copy-to-clipboard, and search.
-- Each translation has a **الترجمة / الأصل** toggle in the toolbar to preview either the translated page or the original Markdown source.
+- A global **Prompts** section saves reusable Markdown prompts with title/body/timestamps, add/edit/delete, copy-to-clipboard, and search.
+- English LTR dashboard UI with a shadcn/ui-inspired design system (CSS variables, light/dark/system themes, tabs, cards, inputs, dialogs, buttons); offline single-page implementation with no frontend build step.
+- Each translation has a **Translation / Original** toggle in the toolbar to preview either the translated page or the original Markdown source.
 - File and line references such as `MediaSelectionGraph.kt:63` or `shared/src/Foo.kt:63:4` in rendered pages (prose and inline code) become links that open the file at that line in Android Studio. Relative and bare file names resolve against the translation's project directory when unique; fenced code blocks are left untouched.
 - Translation loading progress appears in the same open browser dashboard window, keeping the original Markdown preview visible while the model translates. While the dashboard is connected, later translations update it without opening new windows.
-- Before a new translation is sent to the model, the dashboard shows a preview of the original reply text or the skill files that still need translation, with **ترجمة الآن** and **إلغاء** actions. Cached content skips the preview step.
+- Before a new translation is sent to the model, the dashboard shows a preview of the original reply text or the skill files that still need translation, with **Translate now** and **Cancel** actions. Cached content skips the preview step.
 - When a newly translated job finishes (not cached opens, cancellations, or failures), the open dashboard tab shows a browser notification titled **Translate is done** with the job name and speaks **"Translate is done"** (falling back to a short chime if speech synthesis is unavailable). Notification permission is requested by the browser. Clicking the notification focuses the dashboard tab and opens that translation.
 - The skill viewer has a collapsible folder sidebar, internal Markdown link navigation, and browser Back/Forward support.
 - Translated replies and skills are archived locally and reused on later runs without calling the translation model again.
@@ -96,7 +97,7 @@ Pass a `.md` file path:
 
 Relative paths resolve against the current OpenCode location/project directory (and fall back to
 the process working directory). The file is translated through the same preview, cache, archive,
-and dashboard flow as replies and appears under **الملفات** / **الملفات المترجمة** in the dashboard.
+and dashboard flow as replies and appears under **Files** / **Translated files** in the dashboard.
 Use `/tr --force AGENTS.md` to re-translate it.
 
 ### Translate inline text
@@ -115,8 +116,8 @@ Multi-line Markdown also works, and `--force` can precede the text:
 
 Use a leading `@` for skills (`/tr @skill-name`), a `.md` path or path with `/` for Markdown files,
 and a single lowercase skill-id token for bare skill names. Inline text is translated through the
-same preview, cache, archive, and dashboard flow as replies and appears under **الحافظة**
-(Clipboard) rather than in reply history or sessions. If the same Markdown is translated both as a
+same preview, cache, archive, and dashboard flow as replies and appears under **Clipboard**
+rather than in reply history or sessions. If the same Markdown is translated both as a
 last reply and as inline text, it appears in both categories while sharing one archived
 translation.
 
@@ -149,19 +150,19 @@ or:
 
 `/tr` opens a single local dashboard page served on `127.0.0.1` by the plugin:
 
-- IDE-style workspace with a top bar, **الكل / الجلسات / سجل الردود / الحافظة / المطالبات / المهارات / الملفات**
+- IDE-style workspace with a top bar, **All / Sessions / Reply history / Clipboard / Prompts / Skills / Files**
   tabs, search, grouped reply and clipboard history by date, and breadcrumbs over the content pane.
-- Sidebar with **الجلسات** (sessions that have translated replies), **all translated skills**,
-  **translated Markdown files**, **reply translation history**, **الحافظة** (inline text), and
-  **المطالبات** (saved prompts), using translated previews.
-- The **المطالبات** tab has **+ مطالبة جديدة**, searchable prompt list (title + updated date,
-  newest first), rendered Markdown preview with **نسخ / تعديل / حذف**, and an inline add/edit form
+- Sidebar with **Sessions** (sessions that have translated replies), **Translated skills**,
+  **Translated files**, **Reply history**, **Clipboard** (inline text), and **Prompts** (saved
+  prompts), using translated previews.
+- The **Prompts** tab has **+ New prompt**, searchable prompt list (title + updated date, newest
+  first), rendered Markdown preview with **Copy / Edit / Delete**, and an inline add/edit form
   with optional title (blank titles derive from the first non-empty body line) and required
   Markdown body.
 - Selecting a session shows its translated replies as cards; opening a reply keeps a breadcrumb
-  back to the session. Replies translated before session tracking are grouped under **بدون جلسة**.
-- Main pane displays the selected skill viewer, reply page, or clipboard translation. All include a **نسخ Markdown** copy-icon button that copies the current page's Markdown.
-- Toolbar **الترجمة / الأصل** switch previews either the translated page or the original archived
+  back to the session. Replies translated before session tracking are grouped under **No session**.
+- Main pane displays the selected skill viewer, reply page, or clipboard translation. All include a **Copy Markdown** copy-icon button that copies the current page's Markdown.
+- Toolbar **Translation / Original** switch previews either the translated page or the original archived
   Markdown source. If an older archive has no saved source, the original button is disabled.
 - New reply translations archive `source.md`; skill archives keep original Markdown under
   `sources/` (older skill archives fall back to the installed skill folder).
@@ -169,7 +170,7 @@ or:
   dashboard window, while the content pane keeps showing the original Markdown preview until the
   translated page is ready.
 - New translations first open a preview panel showing the original reply or pending skill files
-  rendered as Markdown with file switching, **نسخ Markdown** copy-icon button, **ترجمة الآن**, and **إلغاء** before any
+  rendered as Markdown with file switching, **Copy Markdown** copy-icon button, **Translate now**, and **Cancel** before any
   model call starts.
 - The dashboard connects to the plugin with server-sent events. If it is already open, the next
   `/tr` reuses that same dashboard tab and focuses its browser window when **Focus browser on run**
@@ -181,7 +182,7 @@ or:
 
 ### Settings
 
-Open **الإعدادات** from the top bar to manage dashboard settings:
+Open **Settings** from the top bar to manage dashboard settings:
 
 - **Theme**: dark, light, or system.
 - **Default tab**: All, Sessions, Reply history, Clipboard, Prompts, Skills, or Files.
@@ -279,7 +280,7 @@ Saved prompts are stored globally on the PC under:
 
 Each prompt has `id`, `title`, `body` (Markdown), `createdAt`, and `updatedAt`. Override the
 storage folder with `OPENCODE_TR_PROMPTS_ROOT` if needed. Prompts are managed from the
-**المطالبات** dashboard tab (create, edit, delete with confirmation, copy, search) and rendered
+**Prompts** dashboard tab (create, edit, delete with confirmation, copy, search) and rendered
 through the local dashboard server; nothing is synced to the cloud.
 
 ## Update

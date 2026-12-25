@@ -23,7 +23,7 @@ export function derivePromptTitle(body) {
     .replace(/[\s#*_`-]+$/, "")
     .replace(/\s+/g, " ")
     .trim()
-  return (cleaned || "مطالبة").slice(0, 80)
+  return (cleaned || "Prompt").slice(0, 80)
 }
 
 export function normalizePromptInput(input) {

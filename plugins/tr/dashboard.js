@@ -6,6 +6,7 @@ import {
   buildHtml,
   CHECK_ICON_SVG,
   COPY_ICON_SVG,
+  DASHBOARD_WINDOW_TITLE,
   detectMarkdownDirection,
   jsonForScript,
 } from "./lib.js"
@@ -93,138 +94,176 @@ async function readJsonBody(request, limit = 16 * 1024) {
 }
 
 const DASHBOARD_HTML = `<!doctype html>
-<html lang="ar" dir="rtl" data-theme="dark">
+<html lang="en" dir="ltr" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
-<title>مركز ترجمات /tr</title>
+<title>${DASHBOARD_WINDOW_TITLE}</title>
 <style>
 :root {
   color-scheme: dark;
-  --bg: #0b1017;
-  --panel: #111821;
-  --panel-2: #17212d;
-  --border: #263342;
-  --text: #e6edf3;
-  --text-strong: #f0f6fc;
-  --soft: #c9d1d9;
-  --muted: #8b98a9;
-  --accent: #6cb6ff;
-  --accent-bg: rgba(108, 182, 255, 0.14);
-  --accent-border: rgba(108, 182, 255, 0.3);
-  --green: #7ee787;
-  --subtle-bg: rgba(255, 255, 255, 0.06);
-  --hover: rgba(255, 255, 255, 0.035);
-  --panel-overlay: rgba(11, 16, 23, 0.78);
+  --background: #09090b;
+  --foreground: #fafafa;
+  --card: #111113;
+  --card-foreground: #fafafa;
+  --popover: #111113;
+  --popover-foreground: #fafafa;
+  --primary: #fafafa;
+  --primary-foreground: #18181b;
+  --secondary: #27272a;
+  --secondary-foreground: #fafafa;
+  --muted: #27272a;
+  --muted-foreground: #a1a1aa;
+  --accent: #27272a;
+  --accent-foreground: #fafafa;
+  --destructive: #f87171;
+  --destructive-foreground: #fafafa;
+  --border: #27272a;
+  --input: #27272a;
+  --ring: #d4d4d8;
+  --radius: 0.5rem;
 }
 html[data-theme="light"] {
   color-scheme: light;
-  --bg: #f6f8fa;
-  --panel: #ffffff;
-  --panel-2: #f3f6f9;
-  --border: #d0d7de;
-  --text: #1f2328;
-  --text-strong: #1f2328;
-  --soft: #4d5560;
-  --muted: #6e7781;
-  --accent: #0969da;
-  --accent-bg: rgba(9, 105, 218, 0.1);
-  --accent-border: rgba(9, 105, 218, 0.3);
-  --green: #1a7f37;
-  --subtle-bg: rgba(31, 35, 40, 0.06);
-  --hover: rgba(9, 105, 218, 0.06);
-  --panel-overlay: rgba(246, 248, 250, 0.86);
+  --background: #ffffff;
+  --foreground: #09090b;
+  --card: #ffffff;
+  --card-foreground: #09090b;
+  --popover: #ffffff;
+  --popover-foreground: #09090b;
+  --primary: #18181b;
+  --primary-foreground: #fafafa;
+  --secondary: #f4f4f5;
+  --secondary-foreground: #18181b;
+  --muted: #f4f4f5;
+  --muted-foreground: #71717a;
+  --accent: #f4f4f5;
+  --accent-foreground: #18181b;
+  --destructive: #dc2626;
+  --destructive-foreground: #fafafa;
+  --border: #e4e4e7;
+  --input: #e4e4e7;
+  --ring: #18181b;
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; background: var(--background); color: var(--foreground); }
 body {
-  font-family: "Noto Naskh Arabic", "Noto Sans Arabic", "Segoe UI", Tahoma, Arial, sans-serif;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   font-size: 14px;
-  line-height: 1.7;
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
 }
-button, input, select { font: inherit; }
+button, input, textarea, select { font: inherit; }
+button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
 .app { display: grid; grid-template-rows: 56px minmax(0, 1fr); height: 100vh; }
 .topbar {
   display: flex;
   align-items: center;
-  gap: 18px;
-  padding: 0 22px;
-  background: var(--panel);
+  gap: 16px;
+  padding: 0 20px;
+  background: var(--card);
   border-bottom: 1px solid var(--border);
 }
-.brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 18px; color: var(--text-strong); }
-.brand-ar { white-space: nowrap; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; color: var(--foreground); }
+.brand-sub { color: var(--muted-foreground); font-size: 12px; font-weight: 500; white-space: nowrap; }
 .brand-mark {
   width: 28px;
   height: 28px;
-  border-radius: 8px;
+  border-radius: calc(var(--radius) - 2px);
   display: grid;
   place-items: center;
-  background: linear-gradient(135deg, #2f81f7, #7ee787);
-  color: #0b1017;
-  font-size: 13px;
-  font-weight: 900;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 12px;
+  font-weight: 800;
   direction: ltr;
 }
-.tabs { display: flex; gap: 6px; }
+.tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  background: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) + 2px);
+  padding: 3px;
+}
 .tab {
   border: 0;
   background: transparent;
-  color: var(--muted);
-  padding: 7px 14px;
-  border-radius: 8px;
+  color: var(--muted-foreground);
+  padding: 5px 11px;
+  border-radius: calc(var(--radius) - 2px);
   cursor: pointer;
-  font-weight: 600;
+  font-weight: 500;
+  font-size: 12.5px;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease;
 }
-.tab:hover { background: var(--hover); color: var(--text); }
-.tab.active { background: var(--accent-bg); color: var(--text-strong); }
-.top-actions { margin-inline-start: auto; display: flex; align-items: center; gap: 8px; }
+.tab:hover { color: var(--foreground); }
+.tab.active { background: var(--background); color: var(--foreground); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18); }
+.top-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
 .search {
   display: flex;
   align-items: center;
   gap: 8px;
-  width: 260px;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  padding: 7px 11px;
-  color: var(--muted);
+  width: 250px;
+  background: var(--background);
+  border: 1px solid var(--input);
+  border-radius: var(--radius);
+  padding: 6px 10px;
+  color: var(--muted-foreground);
 }
-.search input { width: 100%; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; }
+.search:focus-within { border-color: var(--ring); box-shadow: 0 0 0 1px var(--ring); }
+.search input { width: 100%; border: 0; outline: 0; background: transparent; color: var(--foreground); font: inherit; font-size: 13px; }
+.search input::placeholder { color: var(--muted-foreground); }
 .icon-btn {
-  border: 1px solid var(--border);
-  background: var(--panel);
-  color: var(--soft);
-  border-radius: 9px;
-  padding: 7px 11px;
+  border: 1px solid var(--input);
+  background: var(--background);
+  color: var(--foreground);
+  border-radius: var(--radius);
+  padding: 6px 11px;
   cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
   white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease;
 }
-.icon-btn:hover { border-color: var(--accent-border); color: var(--text-strong); }
-.workspace { display: grid; grid-template-columns: 300px minmax(0, 1fr); min-height: 0; }
+.icon-btn:hover { background: var(--accent); }
+.workspace { display: grid; grid-template-columns: 280px minmax(0, 1fr); min-height: 0; }
 .sidebar {
   min-height: 0;
   overflow: auto;
-  background: var(--panel);
-  border-inline-end: 1px solid var(--border);
-  padding: 16px 12px 28px;
+  background: var(--card);
+  border-right: 1px solid var(--border);
+  padding: 14px 10px 24px;
 }
 .section-title {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin: 4px 6px 8px;
-  color: var(--muted);
-  font-size: 11.5px;
-  font-weight: 700;
-  letter-spacing: 0.05em;
+  margin: 6px 8px 8px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
 }
-.count { background: var(--subtle-bg); border-radius: 999px; padding: 0 7px; font-size: 11px; direction: ltr; }
+.count {
+  background: var(--secondary);
+  color: var(--muted-foreground);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0 7px;
+  font-size: 10.5px;
+  line-height: 17px;
+  letter-spacing: 0;
+}
 .side-group + .side-group { margin-top: 18px; }
-.side-group[hidden] { display: none; }
 .side-item {
   width: 100%;
   display: flex;
@@ -232,22 +271,24 @@ button, input, select { font: inherit; }
   gap: 10px;
   border: 1px solid transparent;
   background: transparent;
-  color: var(--soft);
-  text-align: start;
-  padding: 8px 9px;
-  border-radius: 8px;
+  color: var(--foreground);
+  text-align: left;
+  padding: 7px 9px;
+  border-radius: var(--radius);
   cursor: pointer;
+  transition: background-color 100ms ease;
 }
-.side-item:hover { background: var(--hover); }
-.side-item.active { background: var(--accent-bg); border-color: var(--accent-border); color: var(--text-strong); }
+.side-item:hover { background: var(--accent); }
+.side-item.active { background: var(--secondary); border-color: var(--border); }
 .side-icon {
   width: 26px;
   height: 26px;
-  border-radius: 7px;
+  border-radius: calc(var(--radius) - 2px);
   flex: 0 0 26px;
   display: grid;
   place-items: center;
-  background: var(--subtle-bg);
+  background: var(--muted);
+  color: var(--muted-foreground);
   font-size: 13px;
 }
 .side-main { min-width: 0; flex: 1; }
@@ -257,82 +298,88 @@ button, input, select { font: inherit; }
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: 13px;
-  font-weight: 650;
+  font-weight: 500;
   direction: ltr;
-  text-align: start;
+  text-align: left;
 }
 .side-name.reply { direction: auto; }
 .side-meta {
   display: block;
   font-size: 11px;
-  color: var(--muted);
+  color: var(--muted-foreground);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.date-label { margin: 10px 8px 5px; color: var(--muted); font-size: 11px; }
-.empty-list { margin: 6px 8px; color: var(--muted); font-size: 12px; }
-.main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.date-label { margin: 12px 8px 4px; color: var(--muted-foreground); font-size: 11px; font-weight: 500; }
+.empty-list { margin: 8px; color: var(--muted-foreground); font-size: 12px; }
+.main { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--background); }
 .toolbar {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 11px 22px;
+  padding: 10px 20px;
   border-bottom: 1px solid var(--border);
-  background: var(--panel-overlay);
+  background: var(--background);
 }
-.crumb { color: var(--muted); font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.crumb strong { color: var(--soft); }
-.crumb-link { border: 0; background: transparent; color: var(--accent); padding: 0; cursor: pointer; font: inherit; }
-.crumb-link:hover { text-decoration: underline; }
-.toolbar-actions { margin-inline-start: auto; display: flex; align-items: center; gap: 8px; }
+.crumb { color: var(--muted-foreground); font-size: 12.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crumb strong { color: var(--foreground); font-weight: 500; }
+.crumb-link { border: 0; background: transparent; color: var(--foreground); padding: 0; cursor: pointer; font: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.crumb-link:hover { color: var(--muted-foreground); }
+.toolbar-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
 .toolbar .segment { padding: 2px; }
 .toolbar .segment button { padding: 4px 10px; font-size: 12px; }
 .toolbar .segment button:disabled { opacity: 0.4; cursor: default; }
 .btn {
-  border: 1px solid var(--border);
-  background: var(--panel);
-  color: var(--soft);
-  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid var(--input);
+  background: var(--background);
+  color: var(--foreground);
+  border-radius: var(--radius);
   padding: 6px 12px;
   cursor: pointer;
   font-size: 12.5px;
+  font-weight: 500;
+  transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
 }
-.btn:hover { border-color: var(--accent-border); color: var(--text-strong); }
-.btn:disabled { opacity: 0.45; cursor: default; }
-.btn.primary { background: #1f6feb; border-color: #388bfd; color: #ffffff; }
-.btn.primary:hover { border-color: #58a6ff; color: #ffffff; }
+.btn:hover { background: var(--accent); }
+.btn:disabled { opacity: 0.5; cursor: default; }
+.btn.primary { background: var(--primary); border-color: var(--primary); color: var(--primary-foreground); }
+.btn.primary:hover { opacity: 0.9; }
+.btn.danger { color: var(--destructive); border-color: rgba(248, 113, 113, 0.45); background: transparent; }
+.btn.danger:hover { background: rgba(248, 113, 113, 0.12); }
 .preview-panel {
   position: absolute;
   inset: 0;
   z-index: 12;
   display: flex;
   flex-direction: column;
-  background: var(--bg);
+  background: var(--background);
   padding: 20px 24px 22px;
 }
-.preview-panel[hidden] { display: none; }
 .preview-head { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
 .preview-head-copy { min-width: 0; flex: 1; }
-.preview-title { color: var(--text-strong); font-size: 18px; font-weight: 750; direction: ltr; text-align: start; }
-.preview-subtitle { color: var(--muted); font-size: 12px; margin-top: 2px; }
+.preview-title { color: var(--foreground); font-size: 17px; font-weight: 600; direction: ltr; text-align: left; }
+.preview-subtitle { color: var(--muted-foreground); font-size: 12px; margin-top: 2px; }
 .preview-badge {
   flex: 0 0 auto;
-  border: 1px solid var(--accent-border);
-  background: var(--accent-bg);
-  color: var(--accent);
+  border: 1px solid var(--border);
+  background: var(--secondary);
+  color: var(--secondary-foreground);
   border-radius: 999px;
   padding: 2px 10px;
-  font-size: 11.5px;
-  font-weight: 650;
+  font-size: 11px;
+  font-weight: 500;
 }
 .preview-files { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
-.preview-files[hidden] { display: none; }
 .preview-file {
-  border: 1px solid var(--border);
-  background: var(--panel);
-  color: var(--muted);
-  border-radius: 7px;
+  border: 1px solid var(--input);
+  background: var(--background);
+  color: var(--muted-foreground);
+  border-radius: calc(var(--radius) - 2px);
   padding: 4px 9px;
   cursor: pointer;
   font-size: 11.5px;
@@ -342,15 +389,15 @@ button, input, select { font: inherit; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.preview-file:hover { border-color: var(--accent-border); color: var(--text); }
-.preview-file.active { background: var(--accent-bg); border-color: var(--accent-border); color: var(--text-strong); }
+.preview-file:hover { background: var(--accent); color: var(--foreground); }
+.preview-file.active { background: var(--secondary); border-color: var(--ring); color: var(--foreground); }
 .preview-frame {
   flex: 1;
   width: 100%;
   min-height: 0;
   border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--panel);
+  border-radius: var(--radius);
+  background: var(--card);
 }
 .preview-foot {
   display: flex;
@@ -360,8 +407,8 @@ button, input, select { font: inherit; }
   padding-top: 12px;
   border-top: 1px solid var(--border);
 }
-.preview-foot .preview-status { flex: 1; min-width: 0; color: var(--muted); font-size: 11.5px; }
-.preview-foot .btn { min-width: 100px; }
+.preview-foot .preview-status { flex: 1; min-width: 0; color: var(--muted-foreground); font-size: 11.5px; }
+.preview-foot .btn { min-width: 96px; }
 .preview-foot .btn.copy-icon-btn {
   min-width: 34px;
   width: 34px;
@@ -375,29 +422,28 @@ button, input, select { font: inherit; }
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px 22px;
-  background: linear-gradient(90deg, var(--accent-bg), var(--panel));
-  border-bottom: 1px solid var(--accent-border);
+  padding: 10px 20px;
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
 }
-.loading-strip[hidden] { display: none; }
 .spinner {
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
-  border: 2px solid var(--accent-bg);
-  border-top-color: var(--accent);
+  border: 2px solid var(--muted);
+  border-top-color: var(--foreground);
   animation: spin 0.8s linear infinite;
-  flex: 0 0 18px;
+  flex: 0 0 16px;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 .loading-copy { flex: 1; min-width: 0; }
-.loading-copy strong { display: block; font-size: 12.5px; direction: ltr; text-align: start; color: var(--text-strong); }
-.loading-copy span { display: block; color: var(--soft); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.loading-track { height: 4px; width: 180px; flex: 0 0 180px; background: var(--subtle-bg); border-radius: 999px; overflow: hidden; }
-.loading-track i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), var(--green)); transition: width 160ms ease; }
+.loading-copy strong { display: block; font-size: 12.5px; direction: ltr; text-align: left; color: var(--foreground); font-weight: 500; }
+.loading-copy span { display: block; color: var(--muted-foreground); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.loading-track { height: 4px; width: 180px; flex: 0 0 180px; background: var(--muted); border-radius: 999px; overflow: hidden; }
+.loading-track i { display: block; height: 100%; width: 0; background: var(--foreground); transition: width 160ms ease; }
 .loading-track.indeterminate i { width: 38% !important; animation: slide 1.15s ease-in-out infinite; }
 @keyframes slide { 0% { transform: translateX(0); } 50% { transform: translateX(160%); } 100% { transform: translateX(0); } }
-.content { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
+.content { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--background); }
 .empty-state {
   flex: 1;
   display: flex;
@@ -406,23 +452,54 @@ button, input, select { font: inherit; }
   justify-content: center;
   padding: 32px;
   text-align: center;
-  color: var(--muted);
+  color: var(--muted-foreground);
 }
-.empty-state[hidden] { display: none; }
-.empty-state h1 { margin: 0 0 8px; color: var(--text-strong); font-size: 26px; }
-.empty-state p { margin: 0; max-width: 470px; }
+.empty-state h1 { margin: 0 0 8px; color: var(--foreground); font-size: 24px; font-weight: 600; letter-spacing: -0.01em; }
+.empty-state p { margin: 0; max-width: 470px; font-size: 13px; }
 .session-panel { flex: 1; min-height: 0; overflow: auto; padding: 22px 24px; }
-.session-panel[hidden] { display: none; }
 .session-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
-.session-head h2 { margin: 0; color: var(--text-strong); font-size: 20px; direction: auto; }
-.session-head span { color: var(--muted); font-size: 12px; }
+.session-head h2 { margin: 0; color: var(--foreground); font-size: 19px; font-weight: 600; direction: auto; }
+.session-head span { color: var(--muted-foreground); font-size: 12px; }
 .session-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
-.session-card { display: flex; flex-direction: column; gap: 6px; text-align: start; border: 1px solid var(--border); background: var(--panel); color: var(--soft); border-radius: 10px; padding: 12px 13px; cursor: pointer; }
-.session-card:hover { border-color: var(--accent-border); background: var(--hover); color: var(--text-strong); }
-.session-card-preview { font-size: 13px; line-height: 1.6; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; direction: auto; }
-.session-card-meta { font-size: 11px; color: var(--muted); }
-#content-frame { flex: 1; width: 100%; min-height: 0; border: 0; background: var(--bg); }
-#content-frame[hidden] { display: none; }
+.session-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: left;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--card-foreground);
+  border-radius: calc(var(--radius) + 2px);
+  padding: 13px 14px;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.session-card:hover { background: var(--accent); border-color: var(--ring); }
+.session-card-preview { font-size: 13px; line-height: 1.55; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; direction: auto; }
+.session-card-meta { font-size: 11px; color: var(--muted-foreground); }
+.prompt-editor { flex: 1; min-height: 0; overflow: auto; padding: 22px 24px; display: flex; flex-direction: column; gap: 16px; }
+.prompt-editor-head h2 { margin: 0; color: var(--foreground); font-size: 19px; font-weight: 600; }
+.prompt-field { display: flex; flex-direction: column; gap: 6px; color: var(--muted-foreground); font-size: 12px; font-weight: 500; }
+.prompt-body-input {
+  width: 100%;
+  min-height: 260px;
+  flex: 1;
+  resize: vertical;
+  border: 1px solid var(--input);
+  background: var(--background);
+  color: var(--foreground);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+.prompt-body-input:focus, .template-input:focus { outline: none; border-color: var(--ring); box-shadow: 0 0 0 1px var(--ring); }
+.prompt-editor-foot { display: flex; align-items: center; gap: 8px; }
+.prompt-editor-error { flex: 1; color: var(--destructive); font-size: 12px; }
+.prompt-actions { display: flex; align-items: center; gap: 6px; }
+.prompt-new-btn { width: 100%; margin-bottom: 8px; }
+#content-frame { flex: 1; width: 100%; min-height: 0; border: 0; background: var(--background); }
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -431,94 +508,70 @@ button, input, select { font: inherit; }
   align-items: center;
   justify-content: center;
   padding: 22px;
-  background: rgba(0, 0, 0, 0.42);
-  backdrop-filter: blur(2px);
+  background: rgba(0, 0, 0, 0.58);
+  backdrop-filter: blur(3px);
 }
-.modal-backdrop[hidden] { display: none; }
 .modal {
-  width: min(520px, 100%);
-  max-height: min(680px, 90vh);
+  width: min(560px, 100%);
+  max-height: min(760px, 90vh);
   overflow: auto;
-  background: var(--panel);
-  color: var(--text);
+  background: var(--popover);
+  color: var(--popover-foreground);
   border: 1px solid var(--border);
-  border-radius: 14px;
-  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.32);
-  padding: 20px 22px 22px;
+  border-radius: calc(var(--radius) + 4px);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+  padding: 22px 24px 24px;
 }
 .modal-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
-.modal-head h2 { margin: 0; font-size: 18px; color: var(--text-strong); }
-.modal-head .close { margin-inline-start: auto; }
-.modal-sub { margin: 0 0 18px; color: var(--muted); font-size: 12.5px; }
-.setting { padding: 13px 0; border-top: 1px solid var(--border); }
+.modal-head h2 { margin: 0; font-size: 18px; font-weight: 600; color: var(--foreground); }
+.modal-head .close { margin-left: auto; }
+.modal-sub { margin: 0 0 18px; color: var(--muted-foreground); font-size: 12.5px; }
+.setting { padding: 14px 0; border-top: 1px solid var(--border); }
 .setting:first-of-type { border-top: 0; padding-top: 4px; }
-.setting-title { display: block; color: var(--text-strong); font-size: 13px; font-weight: 650; margin-bottom: 7px; }
-.setting-help { margin: 5px 0 0; color: var(--muted); font-size: 11.5px; }
-.notify-permission { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; color: var(--muted); font-size: 11.5px; }
-.notify-permission[hidden] { display: none; }
+.setting-title { display: block; color: var(--foreground); font-size: 13px; font-weight: 500; margin-bottom: 7px; }
+.setting-help { margin: 5px 0 0; color: var(--muted-foreground); font-size: 11.5px; }
+.notify-permission { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; color: var(--muted-foreground); font-size: 11.5px; }
 .notify-permission .btn { padding: 4px 10px; font-size: 11.5px; }
+.segment { display: inline-flex; gap: 2px; background: var(--muted); border: 1px solid var(--border); border-radius: var(--radius); padding: 3px; }
+.segment button {
+  border: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+  border-radius: calc(var(--radius) - 2px);
+  padding: 5px 12px;
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.segment button:hover { color: var(--foreground); }
+.segment button.active { background: var(--background); color: var(--foreground); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18); }
+.checkbox-row { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
+.checkbox-row input { margin-top: 4px; accent-color: var(--primary); }
+.checkbox-row strong { display: block; font-size: 13px; font-weight: 500; color: var(--foreground); }
+.checkbox-row span { display: block; color: var(--muted-foreground); font-size: 11.5px; }
 .template-input {
   width: 100%;
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text);
-  border-radius: 8px;
+  border: 1px solid var(--input);
+  background: var(--background);
+  color: var(--foreground);
+  border-radius: var(--radius);
   padding: 7px 10px;
   font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
   font-size: 11.5px;
   direction: ltr;
   text-align: left;
 }
-.template-input:focus { outline: none; border-color: var(--accent-border); }
-.btn.danger { border-color: rgba(248, 81, 73, 0.45); color: #ff7b72; }
-.btn.danger:hover { border-color: #ff7b72; color: #ffb4ae; }
-.prompt-actions { display: flex; align-items: center; gap: 6px; }
-.prompt-actions[hidden] { display: none; }
-.prompt-new-btn { width: 100%; margin-bottom: 8px; }
-.prompt-editor { flex: 1; min-height: 0; overflow: auto; padding: 22px 24px; display: flex; flex-direction: column; gap: 14px; }
-.prompt-editor[hidden] { display: none; }
-.prompt-editor-head h2 { margin: 0; color: var(--text-strong); font-size: 20px; }
-.prompt-field { display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: 12px; }
-.prompt-body-input {
-  width: 100%;
-  min-height: 260px;
-  flex: 1;
-  resize: vertical;
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text);
-  border-radius: 9px;
-  padding: 11px 12px;
-  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 12.5px;
-  line-height: 1.7;
+.modal-foot { display: flex; align-items: center; gap: 10px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); color: var(--muted-foreground); font-size: 11.5px; }
+.modal-foot .btn { margin-left: auto; }
+@media (max-width: 980px) {
+  .search { width: 170px; }
+  .brand-sub { display: none; }
 }
-.prompt-body-input:focus { outline: none; border-color: var(--accent-border); }
-.prompt-editor-foot { display: flex; align-items: center; gap: 8px; }
-.prompt-editor-error { flex: 1; color: #ff7b72; font-size: 12px; }
-.segment { display: inline-flex; gap: 4px; background: var(--bg); border: 1px solid var(--border); border-radius: 9px; padding: 3px; }
-.segment button {
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  border-radius: 6px;
-  padding: 5px 12px;
-  cursor: pointer;
-  font-size: 12.5px;
-}
-.segment button.active { background: var(--accent-bg); color: var(--text-strong); font-weight: 650; }
-.checkbox-row { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
-.checkbox-row input { margin-top: 4px; accent-color: var(--accent); }
-.checkbox-row strong { display: block; font-size: 13px; color: var(--text-strong); }
-.checkbox-row span { display: block; color: var(--muted); font-size: 11.5px; }
-.modal-foot { display: flex; align-items: center; gap: 10px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); color: var(--muted); font-size: 11.5px; }
-.modal-foot .btn { margin-inline-start: auto; }
-@media (max-width: 900px) { .search { width: 170px; } .brand-ar { display: none; } }
-@media (max-width: 760px) {
+@media (max-width: 820px) {
   .workspace { grid-template-columns: 1fr; grid-template-rows: minmax(0, 34vh) minmax(0, 1fr); }
-  .sidebar { border-inline-end: 0; border-bottom: 1px solid var(--border); }
+  .sidebar { border-right: 0; border-bottom: 1px solid var(--border); }
   .topbar { padding: 0 12px; gap: 8px; }
-  .tab { padding: 6px 9px; font-size: 12px; }
+  .tab { padding: 5px 8px; font-size: 12px; }
   .search { width: 130px; }
   .icon-btn .label { display: none; }
 }
@@ -527,65 +580,65 @@ button, input, select { font: inherit; }
 <body>
 <div class="app">
   <header class="topbar">
-    <div class="brand"><span class="brand-mark">/tr</span><span class="brand-ar">مركز الترجمات</span></div>
-    <nav class="tabs" aria-label="تصفية المحتوى">
-      <button class="tab active" data-tab="all" type="button">الكل</button>
-      <button class="tab" data-tab="sessions" type="button">الجلسات</button>
-      <button class="tab" data-tab="replies" type="button">سجل الردود</button>
-      <button class="tab" data-tab="clipboard" type="button">الحافظة</button>
-      <button class="tab" data-tab="prompts" type="button">المطالبات</button>
-      <button class="tab" data-tab="skills" type="button">المهارات</button>
-      <button class="tab" data-tab="files" type="button">الملفات</button>
+    <div class="brand"><span class="brand-mark">/tr</span><span class="brand-sub">Translation Center</span></div>
+    <nav class="tabs" aria-label="Filter content">
+      <button class="tab active" data-tab="all" type="button">All</button>
+      <button class="tab" data-tab="sessions" type="button">Sessions</button>
+      <button class="tab" data-tab="replies" type="button">Reply history</button>
+      <button class="tab" data-tab="clipboard" type="button">Clipboard</button>
+      <button class="tab" data-tab="prompts" type="button">Prompts</button>
+      <button class="tab" data-tab="skills" type="button">Skills</button>
+      <button class="tab" data-tab="files" type="button">Files</button>
     </nav>
     <div class="top-actions">
-      <label class="search"><span>⌕</span><input id="search-input" placeholder="ابحث في الترجمات…"></label>
-      <button class="icon-btn" id="settings-open" type="button">⚙ <span class="label">الإعدادات</span></button>
+      <label class="search"><span>⌕</span><input id="search-input" placeholder="Search translations…"></label>
+      <button class="icon-btn" id="settings-open" type="button">⚙ <span class="label">Settings</span></button>
     </div>
   </header>
 
   <div class="workspace">
     <aside class="sidebar">
       <div class="side-group" id="sessions-group" hidden>
-        <div class="section-title"><span>الجلسات</span><span class="count" id="sessions-count">0</span></div>
+        <div class="section-title"><span>Sessions</span><span class="count" id="sessions-count">0</span></div>
         <div id="sessions-list"></div>
       </div>
       <div class="side-group" id="skills-group">
-        <div class="section-title"><span>المهارات المترجمة</span><span class="count" id="skills-count">0</span></div>
+        <div class="section-title"><span>Translated skills</span><span class="count" id="skills-count">0</span></div>
         <div id="skills-list"></div>
       </div>
       <div class="side-group" id="files-group">
-        <div class="section-title"><span>الملفات المترجمة</span><span class="count" id="files-count">0</span></div>
+        <div class="section-title"><span>Translated files</span><span class="count" id="files-count">0</span></div>
         <div id="files-list"></div>
       </div>
       <div class="side-group" id="replies-group">
-        <div class="section-title"><span>سجل الردود</span><span class="count" id="replies-count">0</span></div>
+        <div class="section-title"><span>Reply history</span><span class="count" id="replies-count">0</span></div>
         <div id="replies-list"></div>
       </div>
       <div class="side-group" id="clipboard-group">
-        <div class="section-title"><span>الحافظة</span><span class="count" id="clipboard-count">0</span></div>
+        <div class="section-title"><span>Clipboard</span><span class="count" id="clipboard-count">0</span></div>
         <div id="clipboard-list"></div>
       </div>
       <div class="side-group" id="prompts-group" hidden>
-        <div class="section-title"><span>المطالبات</span><span class="count" id="prompts-count">0</span></div>
-        <button class="btn prompt-new-btn" id="prompt-new" type="button">+ مطالبة جديدة</button>
+        <div class="section-title"><span>Prompts</span><span class="count" id="prompts-count">0</span></div>
+        <button class="btn prompt-new-btn" id="prompt-new" type="button">+ New prompt</button>
         <div id="prompts-list"></div>
       </div>
     </aside>
 
     <main class="main">
       <div class="toolbar">
-        <div class="crumb">الرئيسية / <strong id="crumb">اختر ترجمة</strong></div>
+        <div class="crumb">Home / <strong id="crumb">Select a translation</strong></div>
         <div class="toolbar-actions">
           <div class="segment" id="mode-toggle" hidden>
-            <button type="button" data-view-mode="translated" class="active">الترجمة</button>
-            <button type="button" data-view-mode="original">الأصل</button>
+            <button type="button" data-view-mode="translated" class="active">Translation</button>
+            <button type="button" data-view-mode="original">Original</button>
           </div>
           <div class="prompt-actions" id="prompt-actions" hidden>
-            <button class="btn" id="prompt-copy" type="button">نسخ</button>
-            <button class="btn" id="prompt-edit" type="button">تعديل</button>
-            <button class="btn danger" id="prompt-delete" type="button">حذف</button>
+            <button class="btn" id="prompt-copy" type="button">Copy</button>
+            <button class="btn" id="prompt-edit" type="button">Edit</button>
+            <button class="btn danger" id="prompt-delete" type="button">Delete</button>
           </div>
-          <button class="btn" id="open-full" type="button" disabled>فتح الصفحة كاملة</button>
+          <button class="btn" id="open-full" type="button" disabled>Open full page</button>
         </div>
       </div>
 
@@ -599,53 +652,53 @@ button, input, select { font: inherit; }
       </div>
 
       <div class="content">
-        <section class="preview-panel" id="preview-panel" hidden aria-label="معاينة النص قبل الترجمة">
+        <section class="preview-panel" id="preview-panel" hidden aria-label="Preview before translation">
           <div class="preview-head">
             <div class="preview-head-copy">
               <div class="preview-title" id="preview-title" dir="auto"></div>
               <div class="preview-subtitle" id="preview-subtitle"></div>
             </div>
-            <span class="preview-badge">معاينة قبل الترجمة</span>
+            <span class="preview-badge">Preview before translation</span>
           </div>
           <div class="preview-files" id="preview-files" hidden></div>
-          <iframe class="preview-frame" id="preview-frame" title="معاينة النص قبل الترجمة"></iframe>
+          <iframe class="preview-frame" id="preview-frame" title="Preview before translation"></iframe>
           <div class="preview-foot">
-            <span class="preview-status" id="preview-status">راجع النص الأصلي قبل إرساله إلى الترجمة.</span>
-            <button class="btn copy-icon-btn" id="preview-copy" type="button" title="نسخ Markdown" aria-label="نسخ Markdown">${COPY_ICON_SVG}</button>
-            <button class="btn" id="preview-cancel" type="button">إلغاء</button>
-            <button class="btn primary" id="preview-confirm" type="button">ترجمة الآن</button>
+            <span class="preview-status" id="preview-status">Review the original text before sending it to the model.</span>
+            <button class="btn copy-icon-btn" id="preview-copy" type="button" title="Copy Markdown" aria-label="Copy Markdown">${COPY_ICON_SVG}</button>
+            <button class="btn" id="preview-cancel" type="button">Cancel</button>
+            <button class="btn primary" id="preview-confirm" type="button">Translate now</button>
           </div>
         </section>
         <div class="empty-state" id="empty-state">
-          <h1>مركز ترجمات /tr</h1>
-          <p>اختر مهارة أو رداً مترجماً من القائمة لعرضه هنا. تظهر حالة الترجمة الجارية في هذه النافذة أيضاً.</p>
+          <h1>/tr Translation Center</h1>
+          <p>Select a translation from the sidebar to view it here. Active translation progress also appears in this window.</p>
         </div>
-        <section class="session-panel" id="session-panel" hidden aria-label="ترجمات الجلسة">
+        <section class="session-panel" id="session-panel" hidden aria-label="Session translations">
           <div class="session-head">
             <h2 id="session-title"></h2>
             <span id="session-meta"></span>
           </div>
           <div class="session-cards" id="session-cards"></div>
         </section>
-        <section class="prompt-editor" id="prompt-editor" hidden aria-label="محرر المطالبة">
+        <section class="prompt-editor" id="prompt-editor" hidden aria-label="Prompt editor">
           <div class="prompt-editor-head">
-            <h2 id="prompt-editor-title">مطالبة جديدة</h2>
+            <h2 id="prompt-editor-title">New prompt</h2>
           </div>
           <label class="prompt-field">
-            <span>العنوان (اختياري)</span>
-            <input class="template-input" id="prompt-title-input" type="text" dir="auto" placeholder="اتركه فارغاً لاستخدام أول سطر من المطالبة">
+            <span>Title (optional)</span>
+            <input class="template-input" id="prompt-title-input" type="text" dir="auto" placeholder="Leave empty to use the first line of the prompt">
           </label>
           <label class="prompt-field">
-            <span>نص المطالبة (Markdown)</span>
+            <span>Prompt body (Markdown)</span>
             <textarea class="prompt-body-input" id="prompt-body-input" dir="auto" rows="14" spellcheck="false"></textarea>
           </label>
           <div class="prompt-editor-foot">
             <span class="prompt-editor-error" id="prompt-editor-error"></span>
-            <button class="btn" id="prompt-cancel" type="button">إلغاء</button>
-            <button class="btn primary" id="prompt-save" type="button">حفظ</button>
+            <button class="btn" id="prompt-cancel" type="button">Cancel</button>
+            <button class="btn primary" id="prompt-save" type="button">Save</button>
           </div>
         </section>
-        <iframe id="content-frame" title="محتوى الترجمة" hidden></iframe>
+        <iframe id="content-frame" title="Translation content" hidden></iframe>
       </div>
     </main>
   </div>
@@ -654,41 +707,41 @@ button, input, select { font: inherit; }
 <div class="modal-backdrop" id="settings-modal" hidden>
   <section class="modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
     <div class="modal-head">
-      <h2 id="settings-title">إعدادات مركز الترجمات</h2>
-      <button class="btn close" id="settings-close" type="button">إغلاق</button>
+      <h2 id="settings-title">Translation Center Settings</h2>
+      <button class="btn close" id="settings-close" type="button">Close</button>
     </div>
-    <p class="modal-sub">تُحفظ الإعدادات محلياً وتُطبّق على واجهة لوحة التحكم.</p>
+    <p class="modal-sub">Settings are saved locally and applied to the dashboard.</p>
 
     <div class="setting">
-      <span class="setting-title">المظهر</span>
+      <span class="setting-title">Theme</span>
       <div class="segment" id="theme-options">
-        <button type="button" data-theme-value="dark">داكن</button>
-        <button type="button" data-theme-value="light">فاتح</button>
-        <button type="button" data-theme-value="system">تلقائي</button>
+        <button type="button" data-theme-value="dark">Dark</button>
+        <button type="button" data-theme-value="light">Light</button>
+        <button type="button" data-theme-value="system">System</button>
       </div>
-      <p class="setting-help">مظهر واجهة لوحة التحكم. «تلقائي» يتبع إعداد نظام التشغيل.</p>
+      <p class="setting-help">Dashboard appearance. “System” follows the operating system setting.</p>
     </div>
 
     <div class="setting">
-      <span class="setting-title">التبويب الافتراضي</span>
+      <span class="setting-title">Default tab</span>
       <div class="segment" id="tab-options">
-        <button type="button" data-tab-value="all">الكل</button>
-        <button type="button" data-tab-value="sessions">الجلسات</button>
-        <button type="button" data-tab-value="replies">سجل الردود</button>
-        <button type="button" data-tab-value="clipboard">الحافظة</button>
-        <button type="button" data-tab-value="prompts">المطالبات</button>
-        <button type="button" data-tab-value="skills">المهارات</button>
-        <button type="button" data-tab-value="files">الملفات</button>
+        <button type="button" data-tab-value="all">All</button>
+        <button type="button" data-tab-value="sessions">Sessions</button>
+        <button type="button" data-tab-value="replies">Reply history</button>
+        <button type="button" data-tab-value="clipboard">Clipboard</button>
+        <button type="button" data-tab-value="prompts">Prompts</button>
+        <button type="button" data-tab-value="skills">Skills</button>
+        <button type="button" data-tab-value="files">Files</button>
       </div>
-      <p class="setting-help">التصنيف الذي يظهر عند فتح لوحة التحكم.</p>
+      <p class="setting-help">The tab shown when opening the dashboard.</p>
     </div>
 
     <div class="setting">
       <label class="checkbox-row">
         <input type="checkbox" id="auto-select">
         <span>
-          <strong>تحديد أحدث ترجمة تلقائياً</strong>
-          <span>عند اكتمال ترجمة جديدة، اعرضها مباشرة في منطقة المحتوى.</span>
+          <strong>Auto-select latest translation</strong>
+          <span>When a new translation completes, open it directly in the content pane.</span>
         </span>
       </label>
     </div>
@@ -697,8 +750,8 @@ button, input, select { font: inherit; }
       <label class="checkbox-row">
         <input type="checkbox" id="preview-toggle">
         <span>
-          <strong>معاينة النص قبل الترجمة</strong>
-          <span>اعرض النص الأصلي واطلب التأكيد قبل إرساله إلى النموذج.</span>
+          <strong>Preview text before translation</strong>
+          <span>Show the original text and ask for confirmation before sending it to the model.</span>
         </span>
       </label>
     </div>
@@ -707,8 +760,8 @@ button, input, select { font: inherit; }
       <label class="checkbox-row">
         <input type="checkbox" id="focus-browser-toggle">
         <span>
-          <strong>إحضار نافذة المتصفح إلى الأمام عند تشغيل /tr</strong>
-          <span>عند تشغيل /tr، افتح لوحة التحكم أو أحضر نافذة المتصفح المفتوحة إلى الأمام.</span>
+          <strong>Focus browser on /tr</strong>
+          <span>When running /tr, open the dashboard or bring the existing browser window to the front.</span>
         </span>
       </label>
     </div>
@@ -717,25 +770,25 @@ button, input, select { font: inherit; }
       <label class="checkbox-row">
         <input type="checkbox" id="notify-toggle">
         <span>
-          <strong>التنبيه عند انتهاء الترجمة</strong>
-          <span>اعرض إشعار المتصفح وشغّل صوت «Translate is done» عند اكتمال ترجمة جديدة.</span>
+          <strong>Notify when translation finishes</strong>
+          <span>Show a browser notification and speak “Translate is done” when a new translation completes.</span>
         </span>
       </label>
       <div class="notify-permission" id="notify-permission" hidden>
         <span id="notify-permission-status"></span>
-        <button class="btn" id="notify-permission-button" type="button">تفعيل إشعارات المتصفح</button>
+        <button class="btn" id="notify-permission-button" type="button">Enable browser notifications</button>
       </div>
     </div>
 
     <div class="setting">
-      <label class="setting-title" for="editor-template">رابط فتح الملف في المحرر</label>
+      <label class="setting-title" for="editor-template">Editor file link template</label>
       <input class="template-input" id="editor-template" type="text" spellcheck="false" autocomplete="off" dir="ltr" placeholder="jetbrains://studio/navigate/reference?project={project}&amp;path={relativePath}:{line}:{column}">
-      <p class="setting-help">المتغيرات: {file}، {relativePath}، {project}، {line}، {column}. يُفتح الملف افتراضياً في Android Studio عبر أداة المحرر، وعند تخصيص القالب يُفتح عبر مخطط النظام.</p>
+      <p class="setting-help">Placeholders: {file}, {relativePath}, {project}, {line}, {column}. Files open in Android Studio via the editor command by default; custom templates open through the system URI handler.</p>
     </div>
 
     <div class="modal-foot">
-      <span id="settings-status">تُحفظ التغييرات تلقائياً</span>
-      <button class="btn" id="settings-done" type="button">تم</button>
+      <span id="settings-status">Changes are saved automatically</span>
+      <button class="btn" id="settings-done" type="button">Done</button>
     </div>
   </section>
 </div>
@@ -847,7 +900,7 @@ button, input, select { font: inherit; }
     if (!value) return "";
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return "";
-    return date.toLocaleString("ar", { dateStyle: "medium", timeStyle: "short" });
+    return date.toLocaleString("en", { dateStyle: "medium", timeStyle: "short" });
   };
 
   const dayKey = (value) => {
@@ -861,10 +914,10 @@ button, input, select { font: inherit; }
     if (Number.isNaN(date.getTime())) return "";
     const now = new Date();
     const key = dayKey(value);
-    if (key === dayKey(now)) return "اليوم";
+    if (key === dayKey(now)) return "Today";
     const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
-    if (key === dayKey(yesterday)) return "أمس";
-    return date.toLocaleDateString("ar", { day: "numeric", month: "short", year: "numeric" });
+    if (key === dayKey(yesterday)) return "Yesterday";
+    return date.toLocaleDateString("en", { day: "numeric", month: "short", year: "numeric" });
   };
 
   const matchesSearch = (text) => {
@@ -891,10 +944,10 @@ button, input, select { font: inherit; }
   const sessionKey = (session) =>
     session && typeof session.id === "string" && session.id ? session.id : LEGACY_SESSION_KEY;
   const sessionTitle = (session) => {
-    if (!session) return "بدون جلسة";
+    if (!session) return "No session";
     if (typeof session.title === "string" && session.title.trim()) return session.title.trim();
     if (typeof session.id === "string" && session.id) return session.id.slice(0, 8);
-    return "بدون جلسة";
+    return "No session";
   };
   const replySessions = (reply) => (Array.isArray(reply && reply.sessions) ? reply.sessions : []);
   const replyInSession = (reply, session) => {
@@ -905,7 +958,7 @@ button, input, select { font: inherit; }
   };
   const replySessionLabel = (reply) => {
     const sessions = replySessions(reply);
-    if (sessions.length === 0) return "بدون جلسة";
+    if (sessions.length === 0) return "No session";
     return sessions
       .map((item) => {
         if (!item) return "";
@@ -913,7 +966,7 @@ button, input, select { font: inherit; }
         return typeof item.id === "string" ? item.id.slice(0, 8) : "";
       })
       .filter(Boolean)
-      .join("، ");
+      .join(", ");
   };
 
   const notifySupported =
@@ -948,20 +1001,20 @@ button, input, select { font: inherit; }
     if (!notifyPermission || !notifyPermissionStatus || !notifyPermissionButton) return;
     if (!notifySupported) {
       notifyPermission.hidden = false;
-      notifyPermissionStatus.textContent = "المتصفح لا يدعم إشعارات سطح المكتب؛ سيُستخدم الصوت فقط.";
+      notifyPermissionStatus.textContent = "This browser does not support desktop notifications; voice will still be used.";
       notifyPermissionButton.hidden = true;
       return;
     }
     const permission = Notification.permission;
     notifyPermission.hidden = false;
     if (permission === "granted") {
-      notifyPermissionStatus.textContent = "إشعارات المتصفح مفعّلة.";
+      notifyPermissionStatus.textContent = "Browser notifications are enabled.";
       notifyPermissionButton.hidden = true;
     } else if (permission === "denied") {
-      notifyPermissionStatus.textContent = "إشعارات المتصفح محظورة من إعدادات المتصفح.";
+      notifyPermissionStatus.textContent = "Browser notifications are blocked in browser settings.";
       notifyPermissionButton.hidden = true;
     } else {
-      notifyPermissionStatus.textContent = "لم يتم منح إذن الإشعارات بعد.";
+      notifyPermissionStatus.textContent = "Notification permission has not been granted yet.";
       notifyPermissionButton.hidden = false;
       notifyPermissionButton.disabled = false;
     }
@@ -1137,7 +1190,7 @@ button, input, select { font: inherit; }
     if (visibleItems.length === 0) {
       const empty = document.createElement("p");
       empty.className = "empty-list";
-      empty.textContent = allItems.length === 0 ? emptyWhenNone : "لا توجد نتائج مطابقة";
+      empty.textContent = allItems.length === 0 ? emptyWhenNone : "No matching results";
       container.append(empty);
       return;
     }
@@ -1190,15 +1243,16 @@ button, input, select { font: inherit; }
       const empty = document.createElement("p");
       empty.className = "empty-list";
       empty.textContent =
-        state.sessions.length === 0 ? "لا توجد جلسات مترجمة بعد" : "لا توجد نتائج مطابقة";
+        state.sessions.length === 0 ? "No translated sessions yet" : "No matching results";
       sessionsList.append(empty);
     } else {
       for (const session of visibleSessions) {
         const key = sessionKey(session);
         const active = Boolean(selectedSessionKey === key);
+        const replyCount = Number(session.count || 0);
         const meta =
-          String(session.count || 0) +
-          " رد" +
+          String(replyCount) +
+          (replyCount === 1 ? " reply" : " replies") +
           (session.lastActivity ? " · " + formatDate(session.lastActivity) : "");
         sessionsList.append(
           makeSideItem("🗂", sessionTitle(session), meta, active, () => openSession(key), true),
@@ -1212,12 +1266,16 @@ button, input, select { font: inherit; }
     if (visibleSkills.length === 0) {
       const empty = document.createElement("p");
       empty.className = "empty-list";
-      empty.textContent = state.skills.length === 0 ? "لا توجد مهارات مترجمة بعد" : "لا توجد نتائج مطابقة";
+      empty.textContent = state.skills.length === 0 ? "No translated skills yet" : "No matching results";
       skillsList.append(empty);
     } else {
       for (const skill of visibleSkills) {
         const active = Boolean(selected && selected.kind === "skill" && selected.id === skill.id);
-        const meta = (skill.fileCount || 0) + " ملف" + (skill.updatedAt ? " · " + formatDate(skill.updatedAt) : "");
+        const fileCount = Number(skill.fileCount || 0);
+        const meta =
+          fileCount +
+          (fileCount === 1 ? " file" : " files") +
+          (skill.updatedAt ? " · " + formatDate(skill.updatedAt) : "");
         skillsList.append(makeSideItem("⚡", "@" + skill.id, meta, active, () => select("skill", skill.id), false));
       }
     }
@@ -1228,7 +1286,7 @@ button, input, select { font: inherit; }
     if (visibleFiles.length === 0) {
       const empty = document.createElement("p");
       empty.className = "empty-list";
-      empty.textContent = state.files.length === 0 ? "لا توجد ملفات مترجمة بعد" : "لا توجد نتائج مطابقة";
+      empty.textContent = state.files.length === 0 ? "No translated files yet" : "No matching results";
       filesList.append(empty);
     } else {
       for (const file of visibleFiles) {
@@ -1244,7 +1302,7 @@ button, input, select { font: inherit; }
       countEl: repliesCount,
       allItems: state.replies,
       visibleItems: visibleReplies,
-      emptyWhenNone: "لا توجد ردود مترجمة بعد",
+      emptyWhenNone: "No translated replies yet",
       icon: "💬",
       kind: "reply",
       metaFor: (reply) => {
@@ -1260,7 +1318,7 @@ button, input, select { font: inherit; }
       countEl: clipboardCount,
       allItems: state.clipboard,
       visibleItems: visibleClipboard,
-      emptyWhenNone: "لا توجد نصوص مترجمة بعد",
+      emptyWhenNone: "No translated text yet",
       icon: "📋",
       kind: "clipboard",
       metaFor: (item) => formatDate(item.lastOpenedAt || item.translatedAt),
@@ -1275,7 +1333,7 @@ button, input, select { font: inherit; }
       const empty = document.createElement("p");
       empty.className = "empty-list";
       empty.textContent =
-        state.prompts.length === 0 ? "لا توجد مطالبات محفوظة بعد" : "لا توجد نتائج مطابقة";
+        state.prompts.length === 0 ? "No saved prompts yet" : "No matching results";
       promptsList.append(empty);
     } else {
       for (const prompt of visiblePrompts) {
@@ -1288,7 +1346,7 @@ button, input, select { font: inherit; }
         promptsList.append(
           makeSideItem(
             "📝",
-            prompt.title || "مطالبة",
+            prompt.title || "Prompt",
             formatDate(prompt.updatedAt),
             active,
             () => selectPrompt(prompt.id),
@@ -1333,21 +1391,21 @@ button, input, select { font: inherit; }
         const file = state.files.find((item) => item.sourceHash === id);
         crumb.append(
           document.createTextNode(
-            "ملف · " + (file && (file.path || file.name) ? file.path || file.name : id.slice(0, 12)),
+            "File · " + (file && (file.path || file.name) ? file.path || file.name : id.slice(0, 12)),
           ),
         );
       } else if (kind === "clipboard") {
         const item = state.clipboard.find((entry) => entry.sourceHash === id);
         crumb.append(
           document.createTextNode(
-            "الحافظة · " + (item && item.preview ? item.preview.slice(0, 58) : id.slice(0, 12)),
+            "Clipboard · " + (item && item.preview ? item.preview.slice(0, 58) : id.slice(0, 12)),
           ),
         );
       } else {
         const reply =
           state.replies.find((item) => item.sourceHash === id) ||
           state.clipboard.find((item) => item.sourceHash === id);
-        const prefix = session ? "" : "سجل الردود · ";
+        const prefix = session ? "" : "Reply history · ";
         crumb.append(
           document.createTextNode(
             prefix + (reply && reply.preview ? reply.preview.slice(0, 58) : id.slice(0, 12)),
@@ -1358,20 +1416,20 @@ button, input, select { font: inherit; }
     }
     if (promptEditor) {
       crumb.textContent =
-        "المطالبات / " + (promptEditor.mode === "edit" ? "تعديل مطالبة" : "مطالبة جديدة");
+        "Prompts / " + (promptEditor.mode === "edit" ? "Edit prompt" : "New prompt");
       return;
     }
     if (selectedPromptId) {
       const prompt = promptById(selectedPromptId);
-      crumb.textContent = "المطالبات / " + (prompt ? prompt.title : selectedPromptId);
+      crumb.textContent = "Prompts / " + (prompt ? prompt.title : selectedPromptId);
       return;
     }
     if (selectedSessionKey) {
       const session = state.sessions.find((item) => sessionKey(item) === selectedSessionKey);
-      crumb.textContent = "الجلسات / " + (session ? sessionTitle(session) : selectedSessionKey);
+      crumb.textContent = "Sessions / " + (session ? sessionTitle(session) : selectedSessionKey);
       return;
     }
-    crumb.textContent = "اختر ترجمة";
+    crumb.textContent = "Select a translation";
   };
 
   const updateModeToggle = () => {
@@ -1389,7 +1447,7 @@ button, input, select { font: inherit; }
       const isOriginal = button.dataset.viewMode === "original";
       button.classList.toggle("active", button.dataset.viewMode === viewMode);
       button.disabled = isOriginal && !originalAvailable;
-      button.title = isOriginal && !originalAvailable ? "النص الأصلي غير محفوظ لهذه الترجمة" : "";
+      button.title = isOriginal && !originalAvailable ? "Original source is not saved for this translation" : "";
     }
   };
 
@@ -1465,14 +1523,14 @@ button, input, select { font: inherit; }
     sessionTitleEl.textContent = sessionTitle(session);
     sessionMetaEl.textContent =
       String(allReplies.length) +
-      " ترجمة" +
+      (allReplies.length === 1 ? " translation" : " translations") +
       (session.lastActivity ? " · " + formatDate(session.lastActivity) : "");
     sessionCardsEl.replaceChildren();
     if (visibleReplies.length === 0) {
       const empty = document.createElement("p");
       empty.className = "empty-list";
       empty.textContent =
-        allReplies.length === 0 ? "لا توجد ردود مترجمة في هذه الجلسة" : "لا توجد نتائج مطابقة";
+        allReplies.length === 0 ? "No translated replies in this session" : "No matching results";
       sessionCardsEl.append(empty);
       return;
     }
@@ -1532,7 +1590,7 @@ button, input, select { font: inherit; }
       openFull.disabled = true;
       modeToggle.hidden = true;
       promptEditorTitle.textContent =
-        promptEditor.mode === "edit" ? "تعديل المطالبة" : "مطالبة جديدة";
+        promptEditor.mode === "edit" ? "Edit prompt" : "New prompt";
       promptSave.disabled = promptSaving;
       promptCancel.disabled = promptSaving;
       promptEditorError.textContent = promptEditor.error || "";
@@ -1637,7 +1695,7 @@ button, input, select { font: inherit; }
     const title = promptTitleInput.value.trim();
     const body = promptBodyInput.value;
     if (!body.trim()) {
-      promptEditor.error = "نص المطالبة مطلوب";
+      promptEditor.error = "Prompt body is required";
       renderPromptView();
       promptBodyInput.focus();
       return;
@@ -1656,7 +1714,7 @@ button, input, select { font: inherit; }
         body: JSON.stringify({ title, body }),
       });
       const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error || "فشل حفظ المطالبة");
+      if (!response.ok) throw new Error(result.error || "Failed to save prompt");
       if (Array.isArray(result.prompts)) state.prompts = result.prompts;
       const savedId =
         result.prompt && result.prompt.id
@@ -1683,7 +1741,7 @@ button, input, select { font: inherit; }
 
   const deleteSelectedPrompt = async () => {
     if (!selectedPromptId || promptSaving) return;
-    if (!window.confirm("حذف هذه المطالبة؟")) return;
+    if (!window.confirm("Delete this prompt?")) return;
     promptSaving = true;
     try {
       const response = await fetch(
@@ -1691,7 +1749,7 @@ button, input, select { font: inherit; }
         { method: "DELETE" },
       );
       const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error || "فشل حذف المطالبة");
+      if (!response.ok) throw new Error(result.error || "Failed to delete prompt");
       if (Array.isArray(result.prompts)) state.prompts = result.prompts;
       promptSaving = false;
       clearSelection();
@@ -1707,9 +1765,9 @@ button, input, select { font: inherit; }
     if (!prompt) return;
     const copied = await copyMarkdownText(prompt.body || "");
     if (promptCopyResetTimer) clearTimeout(promptCopyResetTimer);
-    promptCopy.textContent = copied ? "تم النسخ" : "تعذر النسخ";
+    promptCopy.textContent = copied ? "Copied" : "Copy failed";
     promptCopyResetTimer = setTimeout(() => {
-      promptCopy.textContent = "نسخ";
+      promptCopy.textContent = "Copy";
     }, 1800);
   };
 
@@ -1751,7 +1809,7 @@ button, input, select { font: inherit; }
       previewId = preview.id;
       previewFileIndex = 0;
       previewBusy = false;
-      previewStatus.textContent = "راجع النص الأصلي قبل إرساله إلى الترجمة.";
+      previewStatus.textContent = "Review the original text before sending it to the model.";
     }
     previewTitle.textContent = preview.title || "/tr";
     previewSubtitle.textContent = preview.subtitle || "";
@@ -1829,20 +1887,20 @@ button, input, select { font: inherit; }
       if (!response.ok) throw new Error("Failed to load markdown");
       const text = await response.text();
       const copied = await copyMarkdownText(text);
-      previewStatus.textContent = copied ? "تم نسخ Markdown" : "تعذر نسخ Markdown";
+      previewStatus.textContent = copied ? "Copied Markdown" : "Failed to copy Markdown";
       previewCopy.innerHTML = copied ? previewCheckIcon : previewCopyIcon;
-      previewCopy.title = copied ? "تم النسخ" : "تعذر النسخ";
+      previewCopy.title = copied ? "Copied" : "Copy failed";
       previewCopy.setAttribute("aria-label", previewCopy.title);
       setTimeout(() => {
         previewCopy.innerHTML = previewCopyIcon;
-        previewCopy.title = "نسخ Markdown";
-        previewCopy.setAttribute("aria-label", "نسخ Markdown");
+        previewCopy.title = "Copy Markdown";
+        previewCopy.setAttribute("aria-label", "Copy Markdown");
         if (state.preview && state.preview.id === preview.id) {
-          previewStatus.textContent = "راجع النص الأصلي قبل إرساله إلى الترجمة.";
+          previewStatus.textContent = "Review the original text before sending it to the model.";
         }
       }, 2000);
     } catch {
-      previewStatus.textContent = "تعذر نسخ Markdown";
+      previewStatus.textContent = "Failed to copy Markdown";
     }
   };
 
@@ -1852,7 +1910,7 @@ button, input, select { font: inherit; }
     previewConfirm.disabled = previewBusy;
     previewCancel.disabled = previewBusy;
     previewCopy.disabled = previewBusy;
-    previewStatus.textContent = action === "translate" ? "جاري بدء الترجمة…" : "جاري الإلغاء…";
+    previewStatus.textContent = action === "translate" ? "Starting translation…" : "Cancelling…";
     fetch("/api/preview", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1866,7 +1924,7 @@ button, input, select { font: inherit; }
         previewConfirm.disabled = false;
         previewCancel.disabled = false;
         previewCopy.disabled = false;
-        previewStatus.textContent = "تعذر تنفيذ الطلب، حاول مرة أخرى.";
+        previewStatus.textContent = "Request failed, please try again.";
       });
   };
 
@@ -2001,7 +2059,7 @@ button, input, select { font: inherit; }
         frame.hidden = false;
         emptyState.hidden = true;
         openFull.disabled = false;
-        crumb.textContent = (active.title || "/tr") + " · النص الأصلي";
+        crumb.textContent = (active.title || "/tr") + " · Original source";
       }
       renderLists();
       updateModeToggle();
@@ -2035,7 +2093,7 @@ button, input, select { font: inherit; }
   const saveSettings = (patch) => {
     const next = { ...settings, ...patch };
     applySettings(next);
-    settingsStatus.textContent = "جاري الحفظ…";
+    settingsStatus.textContent = "Saving…";
     fetch("/api/settings", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -2048,17 +2106,17 @@ button, input, select { font: inherit; }
       .then((saved) => {
         state.settings = saved;
         applySettings(saved);
-        settingsStatus.textContent = "تم الحفظ";
+        settingsStatus.textContent = "Saved";
       })
       .catch(() => {
-        settingsStatus.textContent = "فشل حفظ الإعدادات";
+        settingsStatus.textContent = "Failed to save settings";
         applySettings(state.settings);
       });
   };
 
   const openSettings = () => {
     settingsModal.hidden = false;
-    settingsStatus.textContent = "تُحفظ التغييرات تلقائياً";
+    settingsStatus.textContent = "Changes are saved automatically";
     refreshNotifyPermission();
   };
   const closeSettings = () => {
@@ -2264,7 +2322,7 @@ function buildSessionSummaries(replies) {
     const time = Date.parse(stamp || "") || 0
     const replySessions = Array.isArray(reply.sessions) ? reply.sessions : []
     if (replySessions.length === 0) {
-      if (!legacy) legacy = { id: null, title: "بدون جلسة", count: 0, lastActivity: null, time: 0 }
+      if (!legacy) legacy = { id: null, title: "No session", count: 0, lastActivity: null, time: 0 }
       legacy.count += 1
       if (stamp && time > legacy.time) {
         legacy.time = time
@@ -2557,7 +2615,7 @@ export class TrDashboard {
         ...renderOptions,
         dir,
         lang: dir === "ltr" ? "en" : "ar",
-        title: "النص الأصلي",
+        title: "Original source",
       })
       this.activeOriginalHtml = html
       return html
@@ -2574,7 +2632,7 @@ export class TrDashboard {
         projectDirectory: renderOptions.projectDirectory,
         editorLinkTemplate: renderOptions.editorLinkTemplate,
       })
-    ).replace(" — الترجمة العربية</title>", " — النص الأصلي</title>")
+    ).replace(" — Translation</title>", " — Original</title>")
     this.activeOriginalHtml = html
     return html
   }
@@ -2736,8 +2794,8 @@ export class TrDashboard {
         editorLinkTemplate: this.settings.editorLinkTemplate,
       })
     ).replace(
-      `<title>@${skillId} — الترجمة العربية</title>`,
-      `<title>@${skillId} — النص الأصلي</title>`,
+      `<title>@${skillId} — Translation</title>`,
+      `<title>@${skillId} — Original</title>`,
     )
     this.originalSkillCache.set(skillId, html)
     return html
@@ -2780,7 +2838,7 @@ export class TrDashboard {
     const html = await buildHtml(source, {
       dir,
       lang: dir === "ltr" ? "en" : "ar",
-      title: "النص الأصلي",
+      title: "Original source",
       projectDirectory,
       editorLinkTemplate: this.settings.editorLinkTemplate,
     })
@@ -3119,7 +3177,7 @@ export class TrDashboard {
           html = await buildHtml(markdown, {
             dir,
             lang: dir === "ltr" ? "en" : "ar",
-            title: "معاينة النص الأصلي",
+            title: "Original preview",
             projectDirectory: this.preview?.projectDirectory,
             editorLinkTemplate: this.settings.editorLinkTemplate,
           })
@@ -3236,7 +3294,7 @@ export class TrDashboard {
             html = await buildHtml(source, {
               dir,
               lang: dir === "ltr" ? "en" : "ar",
-              title: "النص الأصلي",
+              title: "Original source",
               projectDirectory,
               editorLinkTemplate: this.settings.editorLinkTemplate,
             })

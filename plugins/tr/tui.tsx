@@ -48,18 +48,18 @@ function formatSkillProgress(progress) {
 function skillDashboardProgress(progress) {
   const base = `@${progress.skillId} · ${progress.path} (${progress.fileIndex}/${progress.fileCount})`
   if (progress.reused) {
-    return { message: `${base} — ملف محفوظ`, progress: progress.fileIndex / progress.fileCount }
+    return { message: `${base} — cached file`, progress: progress.fileIndex / progress.fileCount }
   }
   if (progress.status === "chunk" && progress.chunkCount > 1) {
     const fraction =
       (progress.fileIndex - 1 + (progress.chunkIndex - 1) / progress.chunkCount) / progress.fileCount
-    return { message: `${base} — جزء ${progress.chunkIndex}/${progress.chunkCount}`, progress: fraction }
+    return { message: `${base} — chunk ${progress.chunkIndex}/${progress.chunkCount}`, progress: fraction }
   }
   if (progress.status === "done") {
-    return { message: `${base} — تم`, progress: progress.fileIndex / progress.fileCount }
+    return { message: `${base} — done`, progress: progress.fileIndex / progress.fileCount }
   }
   if (progress.status === "translating") {
-    return { message: `${base} — جاري الترجمة`, progress: (progress.fileIndex - 1) / progress.fileCount }
+    return { message: `${base} — translating`, progress: (progress.fileIndex - 1) / progress.fileCount }
   }
   return { message: base, progress: (progress.fileIndex - 1) / progress.fileCount }
 }
@@ -176,7 +176,7 @@ export default {
                     kind: "file",
                     id: null,
                     title: `/tr ${label}`,
-                    message: "جاري ترجمة الملف…",
+                    message: "Translating file…",
                     original:
                       typeof source === "string" && source
                         ? { markdown: source, projectDirectory }
@@ -197,7 +197,7 @@ export default {
                           kind: "file",
                           id: null,
                           title: `/tr ${preview.fileName}`,
-                          subtitle: `${preview.filePath} · ${preview.lines} سطر · ${preview.chars} حرف`,
+                          subtitle: `${preview.filePath} · ${preview.lines} lines · ${preview.chars} chars`,
                           source: preview.source,
                           projectDirectory,
                         })
@@ -211,12 +211,12 @@ export default {
                     } else {
                       startJob(progress.source)
                       setStatus(`/tr ${label}`)
-                      dashboard.update({ message: "جاري ترجمة الملف…", progress: null })
+                      dashboard.update({ message: "Translating file…", progress: null })
                     }
                   },
                 })
                 if (result.cancelled) {
-                  context.ui.toast.show({ message: "تم إلغاء الترجمة", variant: "info", duration: 2000 })
+                  context.ui.toast.show({ message: "Translation cancelled", variant: "info", duration: 2000 })
                   return
                 }
                 dashboard.finish({
@@ -254,7 +254,7 @@ export default {
                     kind: "skill",
                     id: skillId,
                     title: `/tr @${skillId}`,
-                    message: "بدء ترجمة المهارة…",
+                    message: "Starting skill translation…",
                     original: jobOriginal(),
                   })
                 }
@@ -271,12 +271,12 @@ export default {
                           kind: "skill",
                           id: skillId,
                           title: `/tr @${skillId}`,
-                          subtitle: `${preview.pendingCount} ملف للترجمة · ${preview.reusedCount} ملف محفوظ`,
+                          subtitle: `${preview.pendingCount} files to translate · ${preview.reusedCount} cached files`,
                           projectDirectory,
                           files: preview.files.map((file) => ({
                             path: file.path,
                             text: file.text,
-                            meta: `${file.lines} سطر · ${file.chars} حرف`,
+                            meta: `${file.lines} lines · ${file.chars} chars`,
                           })),
                         })
                         setStatus(`/tr @${skillId}`)
@@ -293,17 +293,17 @@ export default {
                   },
                 })
                 if (result.cancelled) {
-                  context.ui.toast.show({ message: "تم إلغاء الترجمة", variant: "info", duration: 2000 })
+                  context.ui.toast.show({ message: "Translation cancelled", variant: "info", duration: 2000 })
                   return
                 }
                 setStatus(`/tr @${skillId} rendering`)
-                if (jobStarted) dashboard.update({ message: "جاري إنشاء صفحة المهارة…", progress: 1 })
+                if (jobStarted) dashboard.update({ message: "Rendering skill page…", progress: 1 })
                 else
                   dashboard.begin({
                     kind: "skill",
                     id: skillId,
                     title: `/tr @${skillId}`,
-                    message: "جاري إنشاء صفحة المهارة…",
+                    message: "Rendering skill page…",
                     progress: 1,
                     original: jobOriginal(),
                   })
@@ -366,7 +366,7 @@ export default {
 
               const jobKind = inlineText ? "clipboard" : "reply"
               const jobTitle = inlineText ? "/tr text" : "/tr"
-              const jobMessage = inlineText ? "جاري ترجمة النص…" : "جاري ترجمة آخر رد…"
+              const jobMessage = inlineText ? "Translating text…" : "Translating last reply…"
               dashboard = await getDashboard()
               const previewEnabled = dashboard.settings.previewBeforeTranslate !== false
               showDashboard(dashboard)
@@ -401,7 +401,7 @@ export default {
                         kind: "reply",
                         id: null,
                         title: jobTitle,
-                        subtitle: `${preview.lines} سطر · ${preview.chars} حرف`,
+                        subtitle: `${preview.lines} lines · ${preview.chars} chars`,
                         source: preview.source,
                         projectDirectory,
                       })
@@ -420,7 +420,7 @@ export default {
                 },
               })
               if (result.cancelled) {
-                context.ui.toast.show({ message: "تم إلغاء الترجمة", variant: "info", duration: 2000 })
+                context.ui.toast.show({ message: "Translation cancelled", variant: "info", duration: 2000 })
                 return
               }
               dashboard.finish({

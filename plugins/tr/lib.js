@@ -1052,12 +1052,12 @@ function copyMarkdownScript(buttonId, markdown) {
   button.addEventListener("click", async () => {
     const copied = await copyText(markdown);
     button.innerHTML = copied ? checkIcon : copyIcon;
-    button.title = copied ? "تم النسخ" : "تعذر النسخ";
+    button.title = copied ? "Copied" : "Copy failed";
     button.setAttribute("aria-label", button.title);
     setTimeout(() => {
       button.innerHTML = copyIcon;
-      button.title = "نسخ Markdown";
-      button.setAttribute("aria-label", "نسخ Markdown");
+      button.title = "Copy Markdown";
+      button.setAttribute("aria-label", "Copy Markdown");
     }, 1600);
   });
 })()
@@ -1107,7 +1107,7 @@ export const FILE_LINK_SCRIPT = `<script>
 export async function buildHtml(markdown, options = {}) {
   const dir = options.dir === "ltr" ? "ltr" : "rtl"
   const lang = options.lang === "en" ? "en" : options.lang === "ar" ? "ar" : dir === "ltr" ? "en" : "ar"
-  const title = escapeHtml(options.title ?? "الترجمة العربية")
+  const title = escapeHtml(options.title ?? "Arabic translation")
   const fileIndex =
     options.fileIndex ??
     (options.projectDirectory ? await buildProjectFileIndex(options.projectDirectory) : undefined)
@@ -1131,7 +1131,7 @@ export async function buildHtml(markdown, options = {}) {
 <style>${PAGE_STYLE}</style>
 </head>
 <body>
-<button class="copy-md-btn" id="copy-md-btn" type="button" title="نسخ Markdown" aria-label="نسخ Markdown">${COPY_ICON_SVG}</button>
+<button class="copy-md-btn" id="copy-md-btn" type="button" title="Copy Markdown" aria-label="Copy Markdown">${COPY_ICON_SVG}</button>
 <main>
 <article class="markdown" dir="${dir}">
 ${content}
@@ -1197,7 +1197,7 @@ export async function writeHtmlFile(html) {
   return file
 }
 
-const DASHBOARD_WINDOW_TITLE = "مركز ترجمات /tr"
+export const DASHBOARD_WINDOW_TITLE = "/tr Translation Center"
 
 function spawnDetached(command, args, onError) {
   try {
@@ -1241,7 +1241,7 @@ export function focusBrowserWindow(title = DASHBOARD_WINDOW_TITLE) {
     return
   }
   if (process.platform === "win32") {
-    const command = `$ws = New-Object -ComObject WScript.Shell; $ws.AppActivate('مركز ترجمات') | Out-Null`
+    const command = `$ws = New-Object -ComObject WScript.Shell; $ws.AppActivate('Translation Center') | Out-Null`
     spawnDetached("powershell", ["-NoProfile", "-NonInteractive", "-Command", command], ignoreError)
     return
   }

@@ -20,7 +20,7 @@ async function createTempDir(t) {
 test("derives a title from the first non-empty prompt line", () => {
   assert.equal(derivePromptTitle("\n\n# Review this PR\n\nDetails"), "Review this PR")
   assert.equal(derivePromptTitle("  - Fix the failing test  \nmore"), "Fix the failing test")
-  assert.equal(derivePromptTitle("###\n\n"), "مطالبة")
+  assert.equal(derivePromptTitle("###\n\n"), "Prompt")
 })
 
 test("creates, lists, updates, persists, and deletes saved prompts", async (t) => {
