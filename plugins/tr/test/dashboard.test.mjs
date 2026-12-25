@@ -221,6 +221,7 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
     repliesRoot,
     filesRoot,
     settingsFile,
+    promptsRoot: join(root, "prompts"),
     openFile: async (request) => {
       openedFiles.push(request)
       return { opened: true, method: "test" }
@@ -240,9 +241,20 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
   assert.match(html, /id="session-panel"/)
   assert.match(html, /data-tab="sessions"/)
   assert.match(html, /data-tab="clipboard"/)
+  assert.match(html, /data-tab="prompts"[^>]*>المطالبات/)
   assert.match(html, /data-tab="files"/)
   assert.match(html, /data-tab-value="sessions"/)
   assert.match(html, /data-tab-value="clipboard"/)
+  assert.match(html, /data-tab-value="prompts"/)
+  assert.match(html, /id="prompts-list"/)
+  assert.match(html, /id="prompt-new"/)
+  assert.match(html, /id="prompt-editor"/)
+  assert.match(html, /id="prompt-title-input"/)
+  assert.match(html, /id="prompt-body-input"/)
+  assert.match(html, /id="prompt-actions"/)
+  assert.match(html, /id="prompt-copy"/)
+  assert.match(html, /id="prompt-edit"/)
+  assert.match(html, /id="prompt-delete"/)
   assert.match(html, /data-tab-value="all">الكل/)
   assert.match(html, /data-tab="sessions"[^>]*>الجلسات/)
   assert.match(html, /data-tab="clipboard"[^>]*>الحافظة/)
@@ -276,6 +288,7 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
 
   const state = await (await fetch(new URL("/api/state", dashboard.url))).json()
   assert.equal(state.active, null)
+  assert.deepEqual(state.prompts, [])
   assert.deepEqual(state.settings, {
     theme: "dark",
     defaultTab: "all",
@@ -417,6 +430,79 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
   })
   assert.equal(invalidOpenFile.status, 400)
 
+  const createPromptResponse = await fetch(new URL("/api/prompts", dashboard.url), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      title: "",
+      body: "# Review checklist\n\nCheck the **details** before merging.",
+    }),
+  })
+  assert.equal(createPromptResponse.status, 201)
+  const createdPrompt = await createPromptResponse.json()
+  assert.equal(createdPrompt.ok, true)
+  assert.equal(createdPrompt.prompt.title, "Review checklist")
+  assert.equal(createdPrompt.prompts.length, 1)
+  const promptId = createdPrompt.prompt.id
+  const stateWithPrompt = await (await fetch(new URL("/api/state", dashboard.url))).json()
+  assert.equal(stateWithPrompt.prompts.length, 1)
+  assert.equal(stateWithPrompt.prompts[0].id, promptId)
+  const promptResponse = await fetch(
+    new URL(`/content/prompt/${encodeURIComponent(promptId)}`, dashboard.url),
+  )
+  assert.equal(promptResponse.status, 200)
+  const promptHtml = await promptResponse.text()
+  assert.match(promptHtml, /<title>Review checklist<\/title>/)
+  assert.match(promptHtml, /<h1>Review checklist<\/h1>/)
+  assert.match(promptHtml, /<strong>details<\/strong>/)
+
+  const updatePromptResponse = await fetch(
+    new URL(`/api/prompts/${encodeURIComponent(promptId)}`, dashboard.url),
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "Updated prompt", body: "Updated **body**" }),
+    },
+  )
+  assert.equal(updatePromptResponse.status, 200)
+  const updatedPrompt = await updatePromptResponse.json()
+  assert.equal(updatedPrompt.prompt.title, "Updated prompt")
+  assert.equal(updatedPrompt.prompt.body, "Updated **body**")
+  assert.equal(updatedPrompt.prompt.createdAt, createdPrompt.prompt.createdAt)
+
+  const invalidPromptResponse = await fetch(new URL("/api/prompts", dashboard.url), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title: "Empty", body: "   " }),
+  })
+  assert.equal(invalidPromptResponse.status, 400)
+  assert.equal(
+    (
+      await fetch(new URL("/api/prompts/missing-prompt", dashboard.url), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ body: "Body" }),
+      })
+    ).status,
+    404,
+  )
+  const deletePromptResponse = await fetch(
+    new URL(`/api/prompts/${encodeURIComponent(promptId)}`, dashboard.url),
+    { method: "DELETE" },
+  )
+  assert.equal(deletePromptResponse.status, 200)
+  assert.equal((await deletePromptResponse.json()).prompts.length, 0)
+  assert.equal(
+    (
+      await fetch(new URL(`/content/prompt/${encodeURIComponent(promptId)}`, dashboard.url))
+    ).status,
+    404,
+  )
+  assert.deepEqual(
+    (await (await fetch(new URL("/api/state", dashboard.url))).json()).prompts,
+    [],
+  )
+
   const savedResponse = await fetch(new URL("/api/settings", dashboard.url), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -459,6 +545,7 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
     repliesRoot,
     filesRoot,
     settingsFile,
+    promptsRoot: join(root, "prompts"),
   }).start()
   t.after(() => persisted.close())
   const persistedState = await (await fetch(new URL("/api/state", persisted.url))).json()
@@ -493,7 +580,7 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
     notifyOnFinish: true,
     editorLinkTemplate: defaultEditorLinkTemplate,
   })
-  for (const tab of ["sessions", "clipboard", "replies"]) {
+  for (const tab of ["sessions", "clipboard", "prompts", "replies"]) {
     const tabResponse = await fetch(new URL("/api/settings", dashboard.url), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -507,7 +594,7 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
 test("streams loading and completion state over SSE to the open dashboard", async (t) => {
   const { root, skillsRoot, repliesRoot, filesRoot, settingsFile } = await seedArchives()
   t.after(() => rm(root, { recursive: true, force: true }))
-  const dashboard = await new TrDashboard({ skillsRoot, repliesRoot, filesRoot, settingsFile }).start()
+  const dashboard = await new TrDashboard({ skillsRoot, repliesRoot, filesRoot, settingsFile, promptsRoot: join(root, "prompts") }).start()
   t.after(() => dashboard.close())
 
   const events = await connectEvents(dashboard.url)
@@ -548,7 +635,7 @@ test("streams loading and completion state over SSE to the open dashboard", asyn
 test("asks the open dashboard to focus and handles acknowledgements", async (t) => {
   const { root, skillsRoot, repliesRoot, filesRoot, settingsFile } = await seedArchives()
   t.after(() => rm(root, { recursive: true, force: true }))
-  const dashboard = await new TrDashboard({ skillsRoot, repliesRoot, filesRoot, settingsFile }).start()
+  const dashboard = await new TrDashboard({ skillsRoot, repliesRoot, filesRoot, settingsFile, promptsRoot: join(root, "prompts") }).start()
   t.after(() => dashboard.close())
 
   assert.equal(await dashboard.focusClients(20), false)
@@ -588,7 +675,7 @@ test("asks the open dashboard to focus and handles acknowledgements", async (t) 
 test("shows the original preview while an active translation is loading", async (t) => {
   const { root, projectRoot, skillsRoot, repliesRoot, filesRoot, settingsFile } = await seedArchives()
   t.after(() => rm(root, { recursive: true, force: true }))
-  const dashboard = await new TrDashboard({ skillsRoot, repliesRoot, filesRoot, settingsFile }).start()
+  const dashboard = await new TrDashboard({ skillsRoot, repliesRoot, filesRoot, settingsFile, promptsRoot: join(root, "prompts") }).start()
   t.after(() => dashboard.close())
 
   const events = await connectEvents(dashboard.url)
@@ -665,7 +752,7 @@ test("shows the original preview while an active translation is loading", async 
 test("waits for preview confirmation or cancellation before translation", async (t) => {
   const { root, skillsRoot, repliesRoot, filesRoot, settingsFile } = await seedArchives()
   t.after(() => rm(root, { recursive: true, force: true }))
-  const dashboard = await new TrDashboard({ skillsRoot, repliesRoot, filesRoot, settingsFile }).start()
+  const dashboard = await new TrDashboard({ skillsRoot, repliesRoot, filesRoot, settingsFile, promptsRoot: join(root, "prompts") }).start()
   t.after(() => dashboard.close())
 
   const pending = dashboard.requestPreview({

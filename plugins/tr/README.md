@@ -10,7 +10,8 @@ page with syntax-highlighted code.
 - `/tr <text>` translates inline Markdown text (single or multi-line) directly and files it under **الحافظة** (Clipboard); `/tr --force <text>` forces re-translation.
 - `/tr path/to/file.md` (for example `/tr AGENTS.md`) translates a Markdown file relative to the current project directory or by absolute/quoted path; `/tr --force file.md` forces re-translation.
 - `/tr @skill-name` translates an installed skill folder (for example `/tr @jetpack-compose-performance`) into a multi-page Arabic HTML viewer.
-- A single browser translation center lists all translated skills, Markdown files, replies, sessions, and clipboard text in one page; selecting an item shows it in the main pane.
+- A single browser translation center lists all translated skills, Markdown files, replies, sessions, clipboard text, and saved prompts in one page; selecting an item shows it in the main pane.
+- A global **المطالبات** section saves reusable Markdown prompts with title/body/timestamps, add/edit/delete, copy-to-clipboard, and search.
 - Each translation has a **الترجمة / الأصل** toggle in the toolbar to preview either the translated page or the original Markdown source.
 - File and line references such as `MediaSelectionGraph.kt:63` or `shared/src/Foo.kt:63:4` in rendered pages (prose and inline code) become links that open the file at that line in Android Studio. Relative and bare file names resolve against the translation's project directory when unique; fenced code blocks are left untouched.
 - Translation loading progress appears in the same open browser dashboard window, keeping the original Markdown preview visible while the model translates. While the dashboard is connected, later translations update it without opening new windows.
@@ -148,11 +149,15 @@ or:
 
 `/tr` opens a single local dashboard page served on `127.0.0.1` by the plugin:
 
-- IDE-style workspace with a top bar, **الكل / الجلسات / سجل الردود / الحافظة / المهارات / الملفات**
+- IDE-style workspace with a top bar, **الكل / الجلسات / سجل الردود / الحافظة / المطالبات / المهارات / الملفات**
   tabs, search, grouped reply and clipboard history by date, and breadcrumbs over the content pane.
 - Sidebar with **الجلسات** (sessions that have translated replies), **all translated skills**,
-  **translated Markdown files**, **reply translation history**, and **الحافظة** (inline text),
-  using translated previews.
+  **translated Markdown files**, **reply translation history**, **الحافظة** (inline text), and
+  **المطالبات** (saved prompts), using translated previews.
+- The **المطالبات** tab has **+ مطالبة جديدة**, searchable prompt list (title + updated date,
+  newest first), rendered Markdown preview with **نسخ / تعديل / حذف**, and an inline add/edit form
+  with optional title (blank titles derive from the first non-empty body line) and required
+  Markdown body.
 - Selecting a session shows its translated replies as cards; opening a reply keeps a breadcrumb
   back to the session. Replies translated before session tracking are grouped under **بدون جلسة**.
 - Main pane displays the selected skill viewer, reply page, or clipboard translation. All include a **نسخ Markdown** copy-icon button that copies the current page's Markdown.
@@ -179,7 +184,7 @@ or:
 Open **الإعدادات** from the top bar to manage dashboard settings:
 
 - **Theme**: dark, light, or system.
-- **Default tab**: All, Sessions, Reply history, Clipboard, Skills, or Files.
+- **Default tab**: All, Sessions, Reply history, Clipboard, Prompts, Skills, or Files.
 - **Auto-select latest translation**: automatically open a newly completed translation in the content
   pane.
 - **Preview before translation**: show the original text/files and wait for confirmation before
@@ -262,6 +267,20 @@ The manifest records source content hashes and the translation model. On later r
 - a missing or corrupt archive is rebuilt automatically.
 
 Override the archive root with `OPENCODE_TR_ARCHIVE_ROOT` if needed.
+
+## Saved prompts
+
+Saved prompts are stored globally on the PC under:
+
+```text
+~/.local/share/opencode/tr-prompts/
+└── prompts.json
+```
+
+Each prompt has `id`, `title`, `body` (Markdown), `createdAt`, and `updatedAt`. Override the
+storage folder with `OPENCODE_TR_PROMPTS_ROOT` if needed. Prompts are managed from the
+**المطالبات** dashboard tab (create, edit, delete with confirmation, copy, search) and rendered
+through the local dashboard server; nothing is synced to the cloud.
 
 ## Update
 

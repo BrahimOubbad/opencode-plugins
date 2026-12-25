@@ -24,11 +24,18 @@ import {
   normalizeProjectDirectory,
 } from "./fileLinks.js"
 import { openFileInEditor } from "./editorOpen.js"
+import {
+  createPrompt,
+  defaultPromptsRoot,
+  deletePrompt,
+  listPrompts,
+  updatePrompt,
+} from "./prompts.js"
 
 const SKILL_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const SOURCE_HASH_PATTERN = /^[a-f0-9]{64}$/
 const THEMES = new Set(["dark", "light", "system"])
-const TABS = new Set(["all", "sessions", "skills", "files", "replies", "clipboard"])
+const TABS = new Set(["all", "sessions", "skills", "files", "replies", "clipboard", "prompts"])
 const DEFAULT_SETTINGS = Object.freeze({
   theme: "dark",
   defaultTab: "all",
@@ -463,6 +470,32 @@ button, input, select { font: inherit; }
   text-align: left;
 }
 .template-input:focus { outline: none; border-color: var(--accent-border); }
+.btn.danger { border-color: rgba(248, 81, 73, 0.45); color: #ff7b72; }
+.btn.danger:hover { border-color: #ff7b72; color: #ffb4ae; }
+.prompt-actions { display: flex; align-items: center; gap: 6px; }
+.prompt-actions[hidden] { display: none; }
+.prompt-new-btn { width: 100%; margin-bottom: 8px; }
+.prompt-editor { flex: 1; min-height: 0; overflow: auto; padding: 22px 24px; display: flex; flex-direction: column; gap: 14px; }
+.prompt-editor[hidden] { display: none; }
+.prompt-editor-head h2 { margin: 0; color: var(--text-strong); font-size: 20px; }
+.prompt-field { display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: 12px; }
+.prompt-body-input {
+  width: 100%;
+  min-height: 260px;
+  flex: 1;
+  resize: vertical;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  border-radius: 9px;
+  padding: 11px 12px;
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+.prompt-body-input:focus { outline: none; border-color: var(--accent-border); }
+.prompt-editor-foot { display: flex; align-items: center; gap: 8px; }
+.prompt-editor-error { flex: 1; color: #ff7b72; font-size: 12px; }
 .segment { display: inline-flex; gap: 4px; background: var(--bg); border: 1px solid var(--border); border-radius: 9px; padding: 3px; }
 .segment button {
   border: 0;
@@ -500,6 +533,7 @@ button, input, select { font: inherit; }
       <button class="tab" data-tab="sessions" type="button">الجلسات</button>
       <button class="tab" data-tab="replies" type="button">سجل الردود</button>
       <button class="tab" data-tab="clipboard" type="button">الحافظة</button>
+      <button class="tab" data-tab="prompts" type="button">المطالبات</button>
       <button class="tab" data-tab="skills" type="button">المهارات</button>
       <button class="tab" data-tab="files" type="button">الملفات</button>
     </nav>
@@ -531,6 +565,11 @@ button, input, select { font: inherit; }
         <div class="section-title"><span>الحافظة</span><span class="count" id="clipboard-count">0</span></div>
         <div id="clipboard-list"></div>
       </div>
+      <div class="side-group" id="prompts-group" hidden>
+        <div class="section-title"><span>المطالبات</span><span class="count" id="prompts-count">0</span></div>
+        <button class="btn prompt-new-btn" id="prompt-new" type="button">+ مطالبة جديدة</button>
+        <div id="prompts-list"></div>
+      </div>
     </aside>
 
     <main class="main">
@@ -540,6 +579,11 @@ button, input, select { font: inherit; }
           <div class="segment" id="mode-toggle" hidden>
             <button type="button" data-view-mode="translated" class="active">الترجمة</button>
             <button type="button" data-view-mode="original">الأصل</button>
+          </div>
+          <div class="prompt-actions" id="prompt-actions" hidden>
+            <button class="btn" id="prompt-copy" type="button">نسخ</button>
+            <button class="btn" id="prompt-edit" type="button">تعديل</button>
+            <button class="btn danger" id="prompt-delete" type="button">حذف</button>
           </div>
           <button class="btn" id="open-full" type="button" disabled>فتح الصفحة كاملة</button>
         </div>
@@ -583,6 +627,24 @@ button, input, select { font: inherit; }
           </div>
           <div class="session-cards" id="session-cards"></div>
         </section>
+        <section class="prompt-editor" id="prompt-editor" hidden aria-label="محرر المطالبة">
+          <div class="prompt-editor-head">
+            <h2 id="prompt-editor-title">مطالبة جديدة</h2>
+          </div>
+          <label class="prompt-field">
+            <span>العنوان (اختياري)</span>
+            <input class="template-input" id="prompt-title-input" type="text" dir="auto" placeholder="اتركه فارغاً لاستخدام أول سطر من المطالبة">
+          </label>
+          <label class="prompt-field">
+            <span>نص المطالبة (Markdown)</span>
+            <textarea class="prompt-body-input" id="prompt-body-input" dir="auto" rows="14" spellcheck="false"></textarea>
+          </label>
+          <div class="prompt-editor-foot">
+            <span class="prompt-editor-error" id="prompt-editor-error"></span>
+            <button class="btn" id="prompt-cancel" type="button">إلغاء</button>
+            <button class="btn primary" id="prompt-save" type="button">حفظ</button>
+          </div>
+        </section>
         <iframe id="content-frame" title="محتوى الترجمة" hidden></iframe>
       </div>
     </main>
@@ -614,6 +676,7 @@ button, input, select { font: inherit; }
         <button type="button" data-tab-value="sessions">الجلسات</button>
         <button type="button" data-tab-value="replies">سجل الردود</button>
         <button type="button" data-tab-value="clipboard">الحافظة</button>
+        <button type="button" data-tab-value="prompts">المطالبات</button>
         <button type="button" data-tab-value="skills">المهارات</button>
         <button type="button" data-tab-value="files">الملفات</button>
       </div>
@@ -685,21 +748,36 @@ button, input, select { font: inherit; }
   const filesGroup = document.getElementById("files-group");
   const repliesGroup = document.getElementById("replies-group");
   const clipboardGroup = document.getElementById("clipboard-group");
+  const promptsGroup = document.getElementById("prompts-group");
   const sessionsList = document.getElementById("sessions-list");
   const skillsList = document.getElementById("skills-list");
   const filesList = document.getElementById("files-list");
   const repliesList = document.getElementById("replies-list");
   const clipboardList = document.getElementById("clipboard-list");
+  const promptsList = document.getElementById("prompts-list");
   const sessionsCount = document.getElementById("sessions-count");
   const skillsCount = document.getElementById("skills-count");
   const filesCount = document.getElementById("files-count");
   const repliesCount = document.getElementById("replies-count");
   const clipboardCount = document.getElementById("clipboard-count");
+  const promptsCount = document.getElementById("prompts-count");
+  const promptNew = document.getElementById("prompt-new");
   const searchInput = document.getElementById("search-input");
   const tabs = Array.from(document.querySelectorAll(".tab"));
   const crumb = document.getElementById("crumb");
   const openFull = document.getElementById("open-full");
   const modeToggle = document.getElementById("mode-toggle");
+  const promptActions = document.getElementById("prompt-actions");
+  const promptCopy = document.getElementById("prompt-copy");
+  const promptEdit = document.getElementById("prompt-edit");
+  const promptDelete = document.getElementById("prompt-delete");
+  const promptEditorPanel = document.getElementById("prompt-editor");
+  const promptEditorTitle = document.getElementById("prompt-editor-title");
+  const promptTitleInput = document.getElementById("prompt-title-input");
+  const promptBodyInput = document.getElementById("prompt-body-input");
+  const promptEditorError = document.getElementById("prompt-editor-error");
+  const promptCancel = document.getElementById("prompt-cancel");
+  const promptSave = document.getElementById("prompt-save");
   const loadingStrip = document.getElementById("loading-strip");
   const loadingTitle = document.getElementById("loading-title");
   const loadingMessage = document.getElementById("loading-message");
@@ -738,12 +816,16 @@ button, input, select { font: inherit; }
   const notifyPermissionButton = document.getElementById("notify-permission-button");
   const editorTemplate = document.getElementById("editor-template");
 
-  const state = { skills: [], files: [], replies: [], clipboard: [], sessions: [], active: null, completed: null, preview: null, settings: { ...DEFAULT_SETTINGS } };
+  const state = { skills: [], files: [], replies: [], clipboard: [], sessions: [], prompts: [], active: null, completed: null, preview: null, settings: { ...DEFAULT_SETTINGS } };
   let settings = { ...DEFAULT_SETTINGS };
   let currentTab = DEFAULT_SETTINGS.defaultTab;
   let searchQuery = "";
   let selected = null;
   let selectedSessionKey = null;
+  let selectedPromptId = null;
+  let promptEditor = null;
+  let promptSaving = false;
+  let promptCopyResetTimer = null;
   let viewMode = "translated";
   let lastCompletedKey = null;
   let completedInitialized = false;
@@ -1085,11 +1167,13 @@ button, input, select { font: inherit; }
     const showFiles = currentTab === "all" || currentTab === "files";
     const showReplies = currentTab === "all" || currentTab === "replies";
     const showClipboard = currentTab === "all" || currentTab === "clipboard";
+    const showPrompts = currentTab === "prompts";
     sessionsGroup.hidden = !showSessions;
     skillsGroup.hidden = !showSkills;
     filesGroup.hidden = !showFiles;
     repliesGroup.hidden = !showReplies;
     clipboardGroup.hidden = !showClipboard;
+    promptsGroup.hidden = !showPrompts;
 
     const visibleSessions = state.sessions.filter(
       (session) =>
@@ -1181,6 +1265,38 @@ button, input, select { font: inherit; }
       kind: "clipboard",
       metaFor: (item) => formatDate(item.lastOpenedAt || item.translatedAt),
     });
+
+    const visiblePrompts = state.prompts.filter((prompt) =>
+      matchesSearch((prompt.title || "") + " " + (prompt.body || "")),
+    );
+    promptsCount.textContent = String(visiblePrompts.length);
+    promptsList.replaceChildren();
+    if (visiblePrompts.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "empty-list";
+      empty.textContent =
+        state.prompts.length === 0 ? "لا توجد مطالبات محفوظة بعد" : "لا توجد نتائج مطابقة";
+      promptsList.append(empty);
+    } else {
+      for (const prompt of visiblePrompts) {
+        const active = Boolean(
+          selectedPromptId === prompt.id ||
+            (promptEditor &&
+              promptEditor.mode === "edit" &&
+              promptEditor.id === prompt.id),
+        );
+        promptsList.append(
+          makeSideItem(
+            "📝",
+            prompt.title || "مطالبة",
+            formatDate(prompt.updatedAt),
+            active,
+            () => selectPrompt(prompt.id),
+            true,
+          ),
+        );
+      }
+    }
   };
 
   const setFrameSource = (source) => {
@@ -1240,6 +1356,16 @@ button, input, select { font: inherit; }
       }
       return;
     }
+    if (promptEditor) {
+      crumb.textContent =
+        "المطالبات / " + (promptEditor.mode === "edit" ? "تعديل مطالبة" : "مطالبة جديدة");
+      return;
+    }
+    if (selectedPromptId) {
+      const prompt = promptById(selectedPromptId);
+      crumb.textContent = "المطالبات / " + (prompt ? prompt.title : selectedPromptId);
+      return;
+    }
     if (selectedSessionKey) {
       const session = state.sessions.find((item) => sessionKey(item) === selectedSessionKey);
       crumb.textContent = "الجلسات / " + (session ? sessionTitle(session) : selectedSessionKey);
@@ -1272,6 +1398,10 @@ button, input, select { font: inherit; }
     const changed = !selected || selected.kind !== kind || selected.id !== id;
     selected = { kind, id };
     selectedSessionKey = fromSessionKey || null;
+    selectedPromptId = null;
+    promptEditor = null;
+    promptEditorPanel.hidden = true;
+    promptActions.hidden = true;
     if (changed) viewMode = "translated";
     showingActiveOriginal = null;
     sessionPanel.hidden = true;
@@ -1284,14 +1414,19 @@ button, input, select { font: inherit; }
     renderLists();
     updateModeToggle();
     renderSessionPanel();
+    renderPromptView();
   };
 
   const clearSelection = () => {
     selected = null;
     selectedSessionKey = null;
+    selectedPromptId = null;
+    promptEditor = null;
     viewMode = "translated";
     showingActiveOriginal = null;
     sessionPanel.hidden = true;
+    promptEditorPanel.hidden = true;
+    promptActions.hidden = true;
     frame.hidden = true;
     setFrameSource("about:blank");
     emptyState.hidden = false;
@@ -1299,10 +1434,14 @@ button, input, select { font: inherit; }
     modeToggle.hidden = true;
     renderCrumb();
     renderLists();
+    renderPromptView();
   };
 
   const renderSessionPanel = () => {
-    const activeKey = !selected && !showingActiveOriginal ? selectedSessionKey : null;
+    const activeKey =
+      !selected && !selectedPromptId && !promptEditor && !showingActiveOriginal
+        ? selectedSessionKey
+        : null;
     if (!activeKey) {
       sessionPanel.hidden = true;
       return;
@@ -1357,10 +1496,14 @@ button, input, select { font: inherit; }
   const openSession = (key) => {
     if (!state.sessions.some((session) => sessionKey(session) === key)) return;
     selected = null;
+    selectedPromptId = null;
+    promptEditor = null;
     selectedSessionKey = key;
     viewMode = "translated";
     showingActiveOriginal = null;
     frame.hidden = true;
+    promptEditorPanel.hidden = true;
+    promptActions.hidden = true;
     setFrameSource("about:blank");
     emptyState.hidden = true;
     openFull.disabled = true;
@@ -1369,6 +1512,205 @@ button, input, select { font: inherit; }
     renderCrumb();
     renderLists();
     renderSessionPanel();
+    renderPromptView();
+  };
+
+  const promptById = (id) => state.prompts.find((prompt) => prompt.id === id);
+
+  const renderPromptView = () => {
+    if (showingActiveOriginal) {
+      promptEditorPanel.hidden = true;
+      promptActions.hidden = true;
+      return;
+    }
+    if (promptEditor) {
+      promptEditorPanel.hidden = false;
+      promptActions.hidden = true;
+      sessionPanel.hidden = true;
+      frame.hidden = true;
+      emptyState.hidden = true;
+      openFull.disabled = true;
+      modeToggle.hidden = true;
+      promptEditorTitle.textContent =
+        promptEditor.mode === "edit" ? "تعديل المطالبة" : "مطالبة جديدة";
+      promptSave.disabled = promptSaving;
+      promptCancel.disabled = promptSaving;
+      promptEditorError.textContent = promptEditor.error || "";
+      return;
+    }
+    promptEditorPanel.hidden = true;
+    if (!selectedPromptId) {
+      promptActions.hidden = true;
+      return;
+    }
+    const prompt = promptById(selectedPromptId);
+    if (!prompt) {
+      promptActions.hidden = true;
+      return;
+    }
+    promptActions.hidden = false;
+    sessionPanel.hidden = true;
+    emptyState.hidden = true;
+    frame.hidden = false;
+    openFull.disabled = false;
+    modeToggle.hidden = true;
+    const url =
+      "/content/prompt/" +
+      encodeURIComponent(prompt.id) +
+      "?v=" +
+      encodeURIComponent(prompt.updatedAt || "");
+    setFrameSource(url);
+  };
+
+  const selectPrompt = (id) => {
+    if (!promptById(id)) return;
+    selected = null;
+    selectedSessionKey = null;
+    selectedPromptId = id;
+    promptEditor = null;
+    promptSaving = false;
+    viewMode = "translated";
+    showingActiveOriginal = null;
+    window.history.replaceState(null, "", "#prompt=" + encodeURIComponent(id));
+    renderCrumb();
+    renderLists();
+    updateModeToggle();
+    renderSessionPanel();
+    renderPromptView();
+  };
+
+  const openNewPrompt = () => {
+    selected = null;
+    selectedSessionKey = null;
+    selectedPromptId = null;
+    promptEditor = { mode: "new", id: null, title: "", body: "", error: "" };
+    promptSaving = false;
+    showingActiveOriginal = null;
+    promptTitleInput.value = "";
+    promptBodyInput.value = "";
+    promptEditorError.textContent = "";
+    window.history.replaceState(null, "", "#prompt=new");
+    renderCrumb();
+    renderLists();
+    updateModeToggle();
+    renderSessionPanel();
+    renderPromptView();
+    promptTitleInput.focus();
+  };
+
+  const openEditPrompt = () => {
+    if (!selectedPromptId) return;
+    const prompt = promptById(selectedPromptId);
+    if (!prompt) return;
+    promptEditor = {
+      mode: "edit",
+      id: prompt.id,
+      title: prompt.title || "",
+      body: prompt.body || "",
+      error: "",
+    };
+    promptSaving = false;
+    promptTitleInput.value = promptEditor.title;
+    promptBodyInput.value = promptEditor.body;
+    promptEditorError.textContent = "";
+    renderCrumb();
+    renderLists();
+    renderPromptView();
+    promptBodyInput.focus();
+  };
+
+  const cancelPromptEditor = () => {
+    if (promptSaving || !promptEditor) return;
+    const editingId = promptEditor.mode === "edit" ? promptEditor.id : null;
+    promptEditor = null;
+    promptEditorError.textContent = "";
+    if (editingId && promptById(editingId)) {
+      selectPrompt(editingId);
+      return;
+    }
+    clearSelection();
+    window.history.replaceState(null, "", window.location.pathname);
+  };
+
+  const savePromptEditor = async () => {
+    if (!promptEditor || promptSaving) return;
+    const title = promptTitleInput.value.trim();
+    const body = promptBodyInput.value;
+    if (!body.trim()) {
+      promptEditor.error = "نص المطالبة مطلوب";
+      renderPromptView();
+      promptBodyInput.focus();
+      return;
+    }
+    promptSaving = true;
+    promptEditor.error = "";
+    renderPromptView();
+    try {
+      const editing = promptEditor.mode === "edit" && promptEditor.id;
+      const url = editing
+        ? "/api/prompts/" + encodeURIComponent(promptEditor.id)
+        : "/api/prompts";
+      const response = await fetch(url, {
+        method: editing ? "PUT" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title, body }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || "فشل حفظ المطالبة");
+      if (Array.isArray(result.prompts)) state.prompts = result.prompts;
+      const savedId =
+        result.prompt && result.prompt.id
+          ? result.prompt.id
+          : editing
+            ? promptEditor.id
+            : null;
+      promptSaving = false;
+      promptEditor = null;
+      if (savedId && promptById(savedId)) {
+        selectPrompt(savedId);
+      } else {
+        renderLists();
+        renderPromptView();
+      }
+    } catch (error) {
+      promptSaving = false;
+      if (promptEditor) {
+        promptEditor.error = error instanceof Error ? error.message : String(error);
+        renderPromptView();
+      }
+    }
+  };
+
+  const deleteSelectedPrompt = async () => {
+    if (!selectedPromptId || promptSaving) return;
+    if (!window.confirm("حذف هذه المطالبة؟")) return;
+    promptSaving = true;
+    try {
+      const response = await fetch(
+        "/api/prompts/" + encodeURIComponent(selectedPromptId),
+        { method: "DELETE" },
+      );
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || "فشل حذف المطالبة");
+      if (Array.isArray(result.prompts)) state.prompts = result.prompts;
+      promptSaving = false;
+      clearSelection();
+    } catch (error) {
+      promptSaving = false;
+      window.alert(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const copySelectedPrompt = async () => {
+    if (!selectedPromptId) return;
+    const prompt = promptById(selectedPromptId);
+    if (!prompt) return;
+    const copied = await copyMarkdownText(prompt.body || "");
+    if (promptCopyResetTimer) clearTimeout(promptCopyResetTimer);
+    promptCopy.textContent = copied ? "تم النسخ" : "تعذر النسخ";
+    promptCopyResetTimer = setTimeout(() => {
+      promptCopy.textContent = "نسخ";
+    }, 1800);
   };
 
   const renderLoading = () => {
@@ -1558,6 +1900,13 @@ button, input, select { font: inherit; }
         return null;
       }
     }
+    if (raw.indexOf("prompt=") === 0) {
+      try {
+        return { kind: "prompt", id: decodeURIComponent(raw.slice("prompt=".length)) };
+      } catch {
+        return null;
+      }
+    }
     const match = window.location.hash.match(/^#(skill|reply|file|clipboard)=(.+)$/);
     if (!match) return null;
     try {
@@ -1573,6 +1922,7 @@ button, input, select { font: inherit; }
     state.replies = Array.isArray(next.replies) ? next.replies : [];
     state.clipboard = Array.isArray(next.clipboard) ? next.clipboard : [];
     state.sessions = Array.isArray(next.sessions) ? next.sessions : [];
+    state.prompts = Array.isArray(next.prompts) ? next.prompts : [];
     state.active = next.active || null;
     state.completed = next.completed || null;
     state.preview = next.preview || null;
@@ -1591,6 +1941,12 @@ button, input, select { font: inherit; }
         if (state.sessions.some((session) => sessionKey(session) === fromHash.id)) {
           selectedSessionKey = fromHash.id;
         }
+      } else if (fromHash && fromHash.kind === "prompt") {
+        if (fromHash.id === "new") {
+          promptEditor = { mode: "new", id: null, title: "", body: "", error: "" };
+        } else if (promptById(fromHash.id)) {
+          selectedPromptId = fromHash.id;
+        }
       } else if (fromHash && has(fromHash.kind, fromHash.id)) {
         selected = fromHash;
       }
@@ -1604,14 +1960,16 @@ button, input, select { font: inherit; }
     if (state.completed && state.completed.key !== lastCompletedKey) {
       const completed = state.completed;
       lastCompletedKey = completed.key;
-      if (settings.autoSelectLatest !== false) openCompletedTranslation(completed);
+      if (settings.autoSelectLatest !== false && !promptEditor) {
+        openCompletedTranslation(completed);
+      }
       if (!completedIsInitial && completed.translated === true) {
         notifyTranslationDone(completed);
       }
     }
     completedInitialized = true;
     if (!selected) {
-      if (!selectedSessionKey) {
+      if (!selectedSessionKey && !selectedPromptId && !promptEditor) {
         const recent = mostRecent();
         if (recent && has(recent.kind, recent.id)) select(recent.kind, recent.id);
       }
@@ -1623,6 +1981,10 @@ button, input, select { font: inherit; }
       !state.sessions.some((session) => sessionKey(session) === selectedSessionKey)
     ) {
       selectedSessionKey = null;
+      if (!selected) renderCrumb();
+    }
+    if (selectedPromptId && !promptById(selectedPromptId)) {
+      selectedPromptId = null;
       if (!selected) renderCrumb();
     }
 
@@ -1644,6 +2006,7 @@ button, input, select { font: inherit; }
       renderLists();
       updateModeToggle();
       renderSessionPanel();
+      renderPromptView();
       return;
     }
     if (showingActiveOriginal) {
@@ -1653,7 +2016,7 @@ button, input, select { font: inherit; }
         frame.hidden = false;
         emptyState.hidden = true;
         renderCrumb();
-      } else if (selectedSessionKey) {
+      } else if (selectedSessionKey || selectedPromptId || promptEditor) {
         renderCrumb();
       } else {
         setFrameSource("about:blank");
@@ -1666,6 +2029,7 @@ button, input, select { font: inherit; }
     renderLists();
     updateModeToggle();
     renderSessionPanel();
+    renderPromptView();
   };
 
   const saveSettings = (patch) => {
@@ -1743,6 +2107,18 @@ button, input, select { font: inherit; }
   editorTemplate.addEventListener("keydown", (event) => {
     if (event.key === "Enter") editorTemplate.blur();
   });
+  promptNew.addEventListener("click", openNewPrompt);
+  promptCopy.addEventListener("click", copySelectedPrompt);
+  promptEdit.addEventListener("click", openEditPrompt);
+  promptDelete.addEventListener("click", deleteSelectedPrompt);
+  promptCancel.addEventListener("click", cancelPromptEditor);
+  promptSave.addEventListener("click", savePromptEditor);
+  promptTitleInput.addEventListener("input", () => {
+    if (promptEditor) promptEditor.title = promptTitleInput.value;
+  });
+  promptBodyInput.addEventListener("input", () => {
+    if (promptEditor) promptEditor.body = promptBodyInput.value;
+  });
   previewConfirm.addEventListener("click", () => respondPreview("translate"));
   previewCancel.addEventListener("click", () => respondPreview("cancel"));
   previewCopy.addEventListener("click", copyPreviewMarkdown);
@@ -1758,12 +2134,14 @@ button, input, select { font: inherit; }
       currentTab = tab.dataset.tab || "all";
       renderLists();
       renderSessionPanel();
+      renderPromptView();
     });
   }
   searchInput.addEventListener("input", () => {
     searchQuery = searchInput.value;
     renderLists();
     renderSessionPanel();
+    renderPromptView();
   });
   openFull.addEventListener("click", () => {
     if (!frame.hidden && frame.src && frame.src !== "about:blank") {
@@ -1782,6 +2160,9 @@ button, input, select { font: inherit; }
     if (!fromHash) return;
     if (fromHash.kind === "session") {
       openSession(fromHash.id);
+    } else if (fromHash.kind === "prompt") {
+      if (fromHash.id === "new") openNewPrompt();
+      else selectPrompt(fromHash.id);
     } else if (has(fromHash.kind, fromHash.id)) {
       select(fromHash.kind, fromHash.id);
     }
@@ -1982,6 +2363,7 @@ export class TrDashboard {
     this.skillsRoot = resolve(options.skillsRoot ?? options.skillArchiveRoot ?? defaultArchiveRoot())
     this.repliesRoot = resolve(options.repliesRoot ?? options.replyArchiveRoot ?? defaultReplyArchiveRoot())
     this.filesRoot = resolve(options.filesRoot ?? options.fileArchiveRoot ?? defaultFileArchiveRoot())
+    this.promptsRoot = resolve(options.promptsRoot ?? defaultPromptsRoot())
     this.settingsFile = resolve(
       options.settingsFile ??
         process.env.OPENCODE_TR_DASHBOARD_SETTINGS ??
@@ -2543,10 +2925,11 @@ export class TrDashboard {
   }
 
   async getState() {
-    const [skills, files, replyHistory] = await Promise.all([
+    const [skills, files, replyHistory, prompts] = await Promise.all([
       this.listSkills(),
       this.listFiles(),
       this.listReplyHistory(),
+      listPrompts({ root: this.promptsRoot }),
     ])
     const preview = this.preview
       ? {
@@ -2564,6 +2947,7 @@ export class TrDashboard {
       replies: replyHistory.replies,
       clipboard: replyHistory.clipboard,
       sessions: replyHistory.sessions,
+      prompts,
       active: this.active
         ? { ...this.active, hasOriginal: Boolean(this.activeOriginal) }
         : null,
@@ -2585,6 +2969,48 @@ export class TrDashboard {
         }
       } catch (error) {
         sendJson(response, 400, { error: error instanceof Error ? error.message : "Invalid preview response" })
+      }
+      return
+    }
+    if (url.pathname === "/api/prompts" && request.method === "GET") {
+      sendJson(response, 200, { prompts: await listPrompts({ root: this.promptsRoot }) })
+      return
+    }
+    if (url.pathname === "/api/prompts" && request.method === "POST") {
+      try {
+        const body = await readJsonBody(request, 1024 * 1024)
+        const result = await createPrompt(body, { root: this.promptsRoot })
+        sendJson(response, 201, { ok: true, ...result })
+        this.broadcast()
+      } catch (error) {
+        sendJson(response, 400, { error: error instanceof Error ? error.message : "Invalid prompt" })
+      }
+      return
+    }
+    if (
+      url.pathname.startsWith("/api/prompts/") &&
+      (request.method === "PUT" || request.method === "DELETE")
+    ) {
+      let promptId = ""
+      try {
+        promptId = decodeURIComponent(url.pathname.slice("/api/prompts/".length))
+      } catch {
+        sendJson(response, 400, { error: "Invalid prompt id" })
+        return
+      }
+      try {
+        if (request.method === "PUT") {
+          const body = await readJsonBody(request, 1024 * 1024)
+          const result = await updatePrompt(promptId, body, { root: this.promptsRoot })
+          sendJson(response, 200, { ok: true, ...result })
+        } else {
+          const result = await deletePrompt(promptId, { root: this.promptsRoot })
+          sendJson(response, 200, { ok: true, ...result })
+        }
+        this.broadcast()
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Invalid prompt"
+        sendJson(response, message === "Prompt not found" ? 404 : 400, { error: message })
       }
       return
     }
@@ -2715,6 +3141,33 @@ export class TrDashboard {
     }
     if (url.pathname === "/events") {
       await this.handleEvents(request, response)
+      return
+    }
+    if (url.pathname.startsWith("/content/prompt/")) {
+      let promptId = ""
+      try {
+        promptId = decodeURIComponent(url.pathname.slice("/content/prompt/".length))
+      } catch {
+        sendNotFound(response)
+        return
+      }
+      try {
+        const prompts = await listPrompts({ root: this.promptsRoot })
+        const prompt = prompts.find((entry) => entry.id === promptId)
+        if (!prompt) {
+          sendNotFound(response)
+          return
+        }
+        const dir = detectMarkdownDirection(prompt.body)
+        const html = await buildHtml(prompt.body, {
+          dir,
+          lang: dir === "ltr" ? "en" : "ar",
+          title: prompt.title,
+        })
+        sendHtml(response, 200, html)
+      } catch {
+        sendNotFound(response)
+      }
       return
     }
     if (url.pathname.startsWith("/content/skill/")) {

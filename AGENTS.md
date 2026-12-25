@@ -34,6 +34,9 @@ self-contained with its own `package.json`, lockfile, tests, and runtime depende
 - `fileLinks.js`: project file index (`buildProjectFileIndex`, skipping `.git`/`node_modules`/build
   folders), file-reference resolution (absolute, relative, unique bare names), editor template
   normalization and `{file}`/`{relativePath}`/`{project}`/`{line}`/`{column}` substitution.
+- `prompts.js`: saved prompt storage/CRUD under `~/.local/share/opencode/tr-prompts/prompts.json`
+  (override `OPENCODE_TR_PROMPTS_ROOT`), Markdown/body validation, and title derivation from the
+  first non-empty body line.
 - `editorOpen.js`: opens file links via detected Android Studio CLI (`android-studio`/`studio` or
   Toolbox script, args `<projectDir> --line N --column N <file>`) for the default template, or via
   OS URI handler for custom templates; `/api/open-file` exposes this to rendered pages.
@@ -48,6 +51,7 @@ self-contained with its own `package.json`, lockfile, tests, and runtime depende
 - `dashboard.js`: embedded dashboard HTML/CSS/JS and local HTTP server on `127.0.0.1` ephemeral port.
   Routes include `/`, `/events` (SSE state), `/api/state`, `/api/settings`, `/api/preview` (confirm/
   cancel), `/api/preview/page`, `/api/preview/markdown`, `/api/active/original`, `/api/open-file`,
+  `/api/prompts` (`GET`/`POST` and `PUT`/`DELETE /api/prompts/<id>`),
   `/content/skill/<id>[/original]`, `/content/reply/<hash>[/original]`, and
   `/content/file/<hash>[/original]`. State exposes `sessions` grouped from reply history and a
   separate `clipboard` list; the dashboard has `sessions` and `clipboard` tabs (clips use the reply
@@ -104,6 +108,12 @@ self-contained with its own `package.json`, lockfile, tests, and runtime depende
   which fails when a project is not registered in Toolbox), and for custom templates uses the OS
   URI handler with fallback to the anchor href. Linkification is display-only and must never
   modify translation sources or protected code.
+- **Saved prompts:** prompts live in `~/.local/share/opencode/tr-prompts/prompts.json` (override
+  `OPENCODE_TR_PROMPTS_ROOT`), atomic writes, schema `{version, prompts:[{id,title,body,createdAt,
+  updatedAt}]}`. Bodies are required/trimmed; blank titles derive from the first non-empty body
+  line. `getState()` includes `prompts` sorted by `updatedAt` desc; CRUD broadcasts SSE state and
+  `/content/prompt/<id>` renders Markdown. Keep unsaved editor drafts intact across unrelated SSE
+  updates and do not auto-select a translation while the prompt editor is open.
 - **Offline output:** generated pages must not load CDN/network assets. Skill archives store original
   Markdown under `sources/`; replies and Markdown files store `source.md` so the **الترجمة / الأصل**
   toggle works offline. Older archives without saved sources fall back to the installed skill or
