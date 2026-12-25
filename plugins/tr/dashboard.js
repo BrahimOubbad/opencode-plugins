@@ -5,10 +5,18 @@ import { dirname, join, resolve, basename } from "node:path"
 import {
   buildHtml,
   CHECK_ICON_SVG,
+  CLIPBOARD_ICON_SVG,
   COPY_ICON_SVG,
   DASHBOARD_WINDOW_TITLE,
   detectMarkdownDirection,
+  FILES_ICON_SVG,
   jsonForScript,
+  PROMPT_ICON_SVG,
+  REPLY_ICON_SVG,
+  SEARCH_ICON_SVG,
+  SESSIONS_ICON_SVG,
+  SETTINGS_ICON_SVG,
+  SKILLS_ICON_SVG,
 } from "./lib.js"
 import {
   atomicWrite,
@@ -221,7 +229,12 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
 .search:focus-within { border-color: var(--ring); box-shadow: 0 0 0 1px var(--ring); }
 .search input { width: 100%; border: 0; outline: 0; background: transparent; color: var(--foreground); font: inherit; font-size: 13px; }
 .search input::placeholder { color: var(--muted-foreground); }
+.search-icon { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; }
+.search-icon svg { width: 15px; height: 15px; display: block; }
 .icon-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   border: 1px solid var(--input);
   background: var(--background);
   color: var(--foreground);
@@ -234,6 +247,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
   transition: background-color 120ms ease, border-color 120ms ease;
 }
 .icon-btn:hover { background: var(--accent); }
+.icon-btn svg { width: 15px; height: 15px; display: block; }
 .workspace { display: grid; grid-template-columns: 280px minmax(0, 1fr); min-height: 0; }
 .sidebar {
   min-height: 0;
@@ -280,6 +294,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
 }
 .side-item:hover { background: var(--accent); }
 .side-item.active { background: var(--secondary); border-color: var(--border); }
+.side-item.active .side-icon { color: var(--foreground); }
 .side-icon {
   width: 26px;
   height: 26px;
@@ -291,6 +306,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
   color: var(--muted-foreground);
   font-size: 13px;
 }
+.side-icon svg { width: 16px; height: 16px; display: block; }
 .side-main { min-width: 0; flex: 1; }
 .side-name {
   display: block;
@@ -591,8 +607,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
       <button class="tab" data-tab="files" type="button">Files</button>
     </nav>
     <div class="top-actions">
-      <label class="search"><span>⌕</span><input id="search-input" placeholder="Search translations…"></label>
-      <button class="icon-btn" id="settings-open" type="button">⚙ <span class="label">Settings</span></button>
+      <label class="search"><span class="search-icon">${SEARCH_ICON_SVG}</span><input id="search-input" placeholder="Search translations…"></label>
+      <button class="icon-btn" id="settings-open" type="button">${SETTINGS_ICON_SVG}<span class="label">Settings</span></button>
     </div>
   </header>
 
@@ -851,6 +867,14 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
   const previewCopy = document.getElementById("preview-copy");
   const previewCopyIcon = ${jsonForScript(COPY_ICON_SVG)};
   const previewCheckIcon = ${jsonForScript(CHECK_ICON_SVG)};
+  const sideIcons = {
+    sessions: ${jsonForScript(SESSIONS_ICON_SVG)},
+    skills: ${jsonForScript(SKILLS_ICON_SVG)},
+    files: ${jsonForScript(FILES_ICON_SVG)},
+    reply: ${jsonForScript(REPLY_ICON_SVG)},
+    clipboard: ${jsonForScript(CLIPBOARD_ICON_SVG)},
+    prompt: ${jsonForScript(PROMPT_ICON_SVG)},
+  };
   const previewCancel = document.getElementById("preview-cancel");
   const previewConfirm = document.getElementById("preview-confirm");
   const settingsModal = document.getElementById("settings-modal");
@@ -1158,7 +1182,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
     button.className = "side-item" + (active ? " active" : "");
     const iconEl = document.createElement("span");
     iconEl.className = "side-icon";
-    iconEl.textContent = icon;
+    iconEl.innerHTML = icon;
     const main = document.createElement("span");
     main.className = "side-main";
     const nameEl = document.createElement("span");
@@ -1255,7 +1279,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
           (replyCount === 1 ? " reply" : " replies") +
           (session.lastActivity ? " · " + formatDate(session.lastActivity) : "");
         sessionsList.append(
-          makeSideItem("🗂", sessionTitle(session), meta, active, () => openSession(key), true),
+          makeSideItem(sideIcons.sessions, sessionTitle(session), meta, active, () => openSession(key), true),
         );
       }
     }
@@ -1276,7 +1300,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
           fileCount +
           (fileCount === 1 ? " file" : " files") +
           (skill.updatedAt ? " · " + formatDate(skill.updatedAt) : "");
-        skillsList.append(makeSideItem("⚡", "@" + skill.id, meta, active, () => select("skill", skill.id), false));
+        skillsList.append(makeSideItem(sideIcons.skills, "@" + skill.id, meta, active, () => select("skill", skill.id), false));
       }
     }
 
@@ -1292,7 +1316,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
       for (const file of visibleFiles) {
         const active = Boolean(selected && selected.kind === "file" && selected.id === file.sourceHash);
         const meta = (file.path || "") + (file.lastOpenedAt || file.translatedAt ? " · " + formatDate(file.lastOpenedAt || file.translatedAt) : "");
-        filesList.append(makeSideItem("📄", file.name || file.sourceHash.slice(0, 12), meta, active, () => select("file", file.sourceHash), false));
+        filesList.append(makeSideItem(sideIcons.files, file.name || file.sourceHash.slice(0, 12), meta, active, () => select("file", file.sourceHash), false));
       }
     }
 
@@ -1303,7 +1327,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
       allItems: state.replies,
       visibleItems: visibleReplies,
       emptyWhenNone: "No translated replies yet",
-      icon: "💬",
+      icon: sideIcons.reply,
       kind: "reply",
       metaFor: (reply) => {
         const date = formatDate(reply.lastOpenedAt || reply.translatedAt);
@@ -1319,7 +1343,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
       allItems: state.clipboard,
       visibleItems: visibleClipboard,
       emptyWhenNone: "No translated text yet",
-      icon: "📋",
+      icon: sideIcons.clipboard,
       kind: "clipboard",
       metaFor: (item) => formatDate(item.lastOpenedAt || item.translatedAt),
     });
@@ -1345,7 +1369,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
         );
         promptsList.append(
           makeSideItem(
-            "📝",
+            sideIcons.prompt,
             prompt.title || "Prompt",
             formatDate(prompt.updatedAt),
             active,

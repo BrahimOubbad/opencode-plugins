@@ -8,6 +8,7 @@ import {
   COPY_ICON_SVG,
   escapeHtml,
   FILE_LINK_SCRIPT,
+  MENU_ICON_SVG,
   PAGE_STYLE,
   renderMarkdownDocument,
   TRANSLATION_MODEL,
@@ -881,15 +882,18 @@ const SKILL_PAGE_STYLE = `
 .copy-page-btn:disabled { opacity: 0.5; cursor: default; }
 .sidebar-toggle {
   display: none;
+  align-items: center;
+  justify-content: center;
   background: transparent;
   border: 1px solid var(--border);
   color: var(--text);
   border-radius: 6px;
-  padding: 2px 9px;
+  padding: 4px 7px;
   cursor: pointer;
   font-size: 18px;
   line-height: 1.4;
 }
+.sidebar-toggle svg { display: block; }
 .skill-pages {
   max-width: 900px;
   margin: 0 auto;
@@ -916,7 +920,7 @@ const SKILL_PAGE_STYLE = `
     box-shadow: -12px 0 32px rgba(0, 0, 0, 0.4);
   }
   .skill-layout.sidebar-open .skill-sidebar { transform: translateX(0); }
-  .sidebar-toggle { display: inline-block; }
+  .sidebar-toggle { display: inline-flex; }
   .skill-topbar { padding: 10px 16px; }
   .skill-pages { padding: 20px 16px 0; }
 }
@@ -1159,7 +1163,7 @@ export async function buildSkillHtml({ skillId, files, projectDirectory, editorL
 </aside>
 <main class="skill-main">
 <header class="skill-topbar">
-<button class="sidebar-toggle" type="button" aria-label="Toggle file list" aria-controls="skill-sidebar">☰</button>
+<button class="sidebar-toggle" type="button" aria-label="Toggle file list" aria-controls="skill-sidebar">${MENU_ICON_SVG}</button>
 <div class="skill-title" dir="ltr">@${safeSkillId}</div>
 <div class="current-path" id="current-path" dir="ltr">${escapeHtml(defaultPage)}</div>
 <button class="copy-page-btn" id="copy-page-md" type="button" title="Copy Markdown" aria-label="Copy Markdown">${COPY_ICON_SVG}</button>
