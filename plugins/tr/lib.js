@@ -187,6 +187,9 @@ export const PROMPT_ICON_SVG = strokeIcon(
 export const MENU_ICON_SVG = strokeIcon(
   '<line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/>',
 )
+export const BACK_ICON_SVG = strokeIcon(
+  '<path d="M19 12H5"/><path d="m12 19-7-7 7-7"/>',
+)
 
 export function jsonForScript(value) {
   return JSON.stringify(value)
@@ -1231,6 +1234,9 @@ export async function writeHtmlFile(html) {
 
 export const DASHBOARD_WINDOW_TITLE = "/tr Translation Center"
 
+const BROWSER_WINDOW_CLASS_PATTERN =
+  /(google-chrome|chromium|brave-browser|microsoft-edge|firefox|vivaldi|opera)/i
+
 function spawnDetached(command, args, onError) {
   try {
     const child = spawn(command, args, { detached: true, stdio: "ignore" })
@@ -1241,6 +1247,61 @@ function spawnDetached(command, args, onError) {
     onError(error)
     return false
   }
+}
+
+function runCommand(command, args, timeoutMs = 1200) {
+  return new Promise((resolveRun) => {
+    let stdout = ""
+    let settled = false
+    let timer = null
+    const finish = (ok) => {
+      if (settled) return
+      settled = true
+      if (timer) clearTimeout(timer)
+      resolveRun({ ok, stdout })
+    }
+    let child
+    try {
+      child = spawn(command, args, { stdio: ["ignore", "pipe", "ignore"] })
+    } catch {
+      resolveRun({ ok: false, stdout: "" })
+      return
+    }
+    timer = setTimeout(() => {
+      try {
+        child.kill("SIGKILL")
+      } catch {
+        // Already exited.
+      }
+      finish(false)
+    }, timeoutMs)
+    timer.unref?.()
+    child.stdout?.on("data", (chunk) => {
+      if (stdout.length < 64 * 1024) stdout += chunk
+    })
+    child.on("error", () => finish(false))
+    child.on("close", (code) => finish(code === 0))
+  })
+}
+
+function parseWmctrlWindows(output) {
+  const windows = []
+  for (const line of String(output).split("\n")) {
+    const match = line.match(/^(\S+)\s+\S+\s+(\S+)\s+\S+\s+(.*)$/)
+    if (!match) continue
+    windows.push({ id: match[1], windowClass: match[2], title: match[3] })
+  }
+  return windows
+}
+
+function selectBrowserWindow(output, title) {
+  const windows = parseWmctrlWindows(output)
+  const titleLower = title.toLowerCase()
+  const titled = windows.find((window) => window.title.toLowerCase().includes(titleLower))
+  if (titled) return titled
+  return windows.find((window) =>
+    BROWSER_WINDOW_CLASS_PATTERN.test(window.windowClass),
+  )
 }
 
 export function openInBrowser(file) {
@@ -1277,13 +1338,27 @@ export function focusBrowserWindow(title = DASHBOARD_WINDOW_TITLE) {
     spawnDetached("powershell", ["-NoProfile", "-NonInteractive", "-Command", command], ignoreError)
     return
   }
-  const fallback = () => {
+
+  const focusWithXdotool = () => {
     spawnDetached(
       "xdotool",
       ["search", "--onlyvisible", "--name", title, "windowactivate", "--sync"],
       ignoreError,
     )
   }
-  spawnDetached("wmctrl", ["-a", title], fallback)
+
+  void (async () => {
+    const listed = await runCommand("wmctrl", ["-lx"])
+    if (listed.ok) {
+      const target = selectBrowserWindow(listed.stdout, title)
+      if (target) {
+        const activated = await runCommand("wmctrl", ["-i", "-a", target.id])
+        if (activated.ok) return
+      }
+    }
+    const byTitle = await runCommand("wmctrl", ["-a", title])
+    if (byTitle.ok) return
+    focusWithXdotool()
+  })()
 }
 

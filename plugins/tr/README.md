@@ -154,16 +154,24 @@ or:
   tabs, search, grouped reply and clipboard history by date, and breadcrumbs over the content pane.
 - Sidebar with **Sessions** (sessions that have translated replies), **Translated skills**,
   **Translated files**, **Reply history**, **Clipboard** (inline text), and **Prompts** (saved
-  prompts), using translated previews.
+  prompts), showing English original previews first when available (falling back to the stored
+  preview for older archives).
 - The **Prompts** tab has **+ New prompt**, searchable prompt list (title + updated date, newest
   first), rendered Markdown preview with **Copy / Edit / Delete**, and an inline add/edit form
   with optional title (blank titles derive from the first non-empty body line) and required
   Markdown body.
-- Selecting a session shows its translated replies as cards; opening a reply keeps a breadcrumb
-  back to the session. Replies translated before session tracking are grouped under **No session**.
+- Opening a session URL (`#session=<id>`) or selecting a session opens its translated replies as
+  rows inside the **Sessions** sidebar with English original previews and metadata; a back arrow in
+  the sidebar header returns to the sessions list. Opening a row shows the English original first in
+  the main pane with a breadcrumb back to the session. Replies translated before session tracking
+  are grouped under **No session**.
 - Main pane displays the selected skill viewer, reply page, or clipboard translation. All include a **Copy Markdown** copy-icon button that copies the current page's Markdown.
 - Toolbar **Translation / Original** switch previews either the translated page or the original archived
-  Markdown source. If an older archive has no saved source, the original button is disabled.
+  Markdown source. Opening a row defaults to **Original** when the source is saved; if an older
+  archive has no saved source, the original button is disabled and Translation is shown.
+- Toolbar **Prev / Next** buttons navigate through the current session's translations (or the active
+  list context such as Reply history, Clipboard, Files, or Skills), respecting the search filter,
+  showing the current position, and preserving the selected Translation/Original mode.
 - New reply translations archive `source.md`; skill archives keep original Markdown under
   `sources/` (older skill archives fall back to the installed skill folder).
 - Loading progress for the active `/tr` job appears at the top of the main pane in the same open

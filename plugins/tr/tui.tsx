@@ -82,11 +82,13 @@ export default {
     }
 
     function showDashboard(dashboard) {
+      const focusEnabled = dashboard.settings.focusBrowserOnRun !== false
       if (dashboard.clientCount === 0) {
         openInBrowser(dashboard.url)
+        if (focusEnabled) setTimeout(() => focusBrowserWindow(), 700)
         return
       }
-      if (dashboard.settings.focusBrowserOnRun === false) return
+      if (!focusEnabled) return
       dashboard.focusClients(700).catch(() => {})
       focusBrowserWindow()
     }

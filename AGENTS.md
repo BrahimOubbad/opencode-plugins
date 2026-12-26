@@ -47,7 +47,8 @@ self-contained with its own `package.json`, lockfile, tests, and runtime depende
   translated Markdown files under `tr-files/`, preview callback support, file history.
 - `reply.js`: reply translation cache/history, `source.md` archival, preview callback support,
   additive history `types` (`reply`/`clipboard`) and `sessions` (`{id,title}`) tracking; legacy
-  untagged entries count as replies without a session.
+  untagged entries count as replies without a session. Dashboard state exposes `originalPreview`
+  from `source.md` with fallback to the stored preview.
 - `dashboard.js`: embedded dashboard HTML/CSS/JS and local HTTP server on `127.0.0.1` ephemeral port.
   Routes include `/`, `/events` (SSE state), `/api/state`, `/api/settings`, `/api/preview` (confirm/
   cancel), `/api/preview/page`, `/api/preview/markdown`, `/api/active/original`, `/api/open-file`,
@@ -55,7 +56,9 @@ self-contained with its own `package.json`, lockfile, tests, and runtime depende
   `/content/skill/<id>[/original]`, `/content/reply/<hash>[/original]`, and
   `/content/file/<hash>[/original]`. State exposes `sessions` grouped from reply history and a
   separate `clipboard` list; the dashboard has `sessions`, `prompts`, and `clipboard` tabs (clips use
-  the reply content route). The dashboard UI is English LTR (`<html lang="en" dir="ltr">`) with a
+  the reply content route). Session translation rows render in the left sidebar with a back arrow
+  returning to the sessions list; clicking a row opens its document in the main pane. The dashboard
+  UI is English LTR (`<html lang="en" dir="ltr">`) with a
   shadcn/ui-inspired vanilla CSS token system (no React/build step, offline assets only); rendered
   translation content stays direction-aware (Arabic RTL, English LTR, code LTR).
 - `TRANSLATION_MODEL` in `lib.js` is `providerID: "opencode-go"`, `id: "deepseek-v4.1-flash"`;

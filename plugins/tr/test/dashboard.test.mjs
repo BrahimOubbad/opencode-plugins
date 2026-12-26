@@ -240,8 +240,10 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
   assert.match(html, /id="files-list"/)
   assert.match(html, /id="replies-list"/)
   assert.match(html, /id="sessions-list"/)
+  assert.match(html, /id="session-rows"/)
+  assert.match(html, /id="session-back"/)
+  assert.match(html, /id="sessions-heading"/)
   assert.match(html, /id="clipboard-list"/)
-  assert.match(html, /id="session-panel"/)
   assert.match(html, /data-tab="sessions"/)
   assert.match(html, /data-tab="clipboard"/)
   assert.match(html, /data-tab="prompts"[^>]*>Prompts/)
@@ -281,6 +283,15 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
   assert.match(html, /id="mode-toggle"/)
   assert.match(html, /data-view-mode="translated"/)
   assert.match(html, /data-view-mode="original"/)
+  assert.match(html, /id="nav-controls"/)
+  assert.match(html, /id="nav-prev"/)
+  assert.match(html, /id="nav-next"/)
+  assert.match(html, /id="nav-position"/)
+  assert.match(html, /originalPreview/)
+  assert.match(html, /sessionBack\.addEventListener\("click", closeSession\)/)
+  assert.match(html, /navPrev\.addEventListener\("click"/)
+  assert.match(html, /navNext\.addEventListener\("click"/)
+  assert.match(html, /viewMode = hasOriginal\(kind, id\) \? "original" : "translated"/)
   assert.match(html, /data-theme="dark"/)
   assert.match(html, /new EventSource\("\/events"\)/)
   assert.match(html, /\/api\/active\/original/)
@@ -313,22 +324,29 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
   assert.equal(state.files[0].sourceHash, fileHash)
   assert.equal(state.files[0].name, "AGENTS.md")
   assert.equal(state.files[0].hasOriginal, true)
+  assert.match(state.files[0].preview, /ملف مترجم/)
+  assert.match(state.files[0].originalPreview, /Original file/)
   assert.equal(state.replies.length, 3)
   assert.equal(state.replies[0].sourceHash, replyHash)
   assert.equal(state.replies[0].hasOriginal, true)
   assert.deepEqual(state.replies[0].types, ["reply"])
   assert.deepEqual(state.replies[0].sessions, [])
   assert.match(state.replies[0].preview, /رد مترجم/)
+  assert.match(state.replies[0].originalPreview, /Original reply/)
   assert.equal(state.replies[1].sourceHash, sessionReplyHash)
+  assert.match(state.replies[1].originalPreview, /Session reply/)
   assert.deepEqual(state.replies[1].sessions, [{ id: "ses_video", title: "Video editor session" }])
   assert.equal(state.replies[2].sourceHash, sharedHash)
+  assert.match(state.replies[2].originalPreview, /Shared reply/)
   assert.deepEqual(state.replies[2].types, ["reply", "clipboard"])
   assert.deepEqual(state.replies[2].sessions, [{ id: "ses_shared", title: "Shared session" }])
   assert.equal(state.clipboard.length, 2)
   assert.equal(state.clipboard[0].sourceHash, sharedHash)
+  assert.match(state.clipboard[0].originalPreview, /Shared reply/)
   assert.deepEqual(state.clipboard[0].types, ["reply", "clipboard"])
   assert.equal(state.clipboard[0].sessions, undefined)
   assert.equal(state.clipboard[1].sourceHash, clipboardHash)
+  assert.match(state.clipboard[1].originalPreview, /Clipboard text/)
   assert.deepEqual(state.clipboard[1].types, ["clipboard"])
   assert.deepEqual(state.sessions, [
     {
@@ -836,4 +854,67 @@ test("waits for preview confirmation or cancellation before translation", async 
     body: JSON.stringify({ id: "stale", action: "translate" }),
   })
   assert.equal(staleResponse.status, 409)
+})
+
+test("uses source text for original preview when the source has only code", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "opencode-tr-dashboard-code-preview-"))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const repliesRoot = join(root, "replies")
+  const filesRoot = join(root, "files")
+  const replyHash = "1".repeat(64)
+  const fileHash = "2".repeat(64)
+  const sourceMarkdown = "```kotlin\nval answer = 42\n```\n"
+
+  await mkdir(join(repliesRoot, replyHash), { recursive: true })
+  await writeFile(
+    join(repliesRoot, "history.json"),
+    JSON.stringify({
+      version: 1,
+      entries: [
+        {
+          sourceHash: replyHash,
+          preview: "شرح عربي",
+          translatedAt: "2026-12-26T10:00:00.000Z",
+        },
+      ],
+    }),
+    "utf8",
+  )
+  await writeFile(join(repliesRoot, replyHash, "translation.md"), "# شرح\n\nوصف عربي.\n", "utf8")
+  await writeFile(join(repliesRoot, replyHash, "source.md"), sourceMarkdown, "utf8")
+
+  await mkdir(join(filesRoot, fileHash), { recursive: true })
+  await writeFile(
+    join(filesRoot, "history.json"),
+    JSON.stringify({
+      version: 1,
+      entries: [
+        {
+          sourceHash: fileHash,
+          sourcePath: "/tmp/Snippet.md",
+          fileName: "Snippet.md",
+          preview: "ملف عربي",
+          translatedAt: "2026-12-26T10:00:00.000Z",
+        },
+      ],
+    }),
+    "utf8",
+  )
+  await writeFile(join(filesRoot, fileHash, "translation.md"), "# ملف\n\nنص عربي.\n", "utf8")
+  await writeFile(join(filesRoot, fileHash, "source.md"), sourceMarkdown, "utf8")
+
+  const dashboard = await new TrDashboard({
+    skillsRoot: join(root, "skills"),
+    repliesRoot,
+    filesRoot,
+    settingsFile: join(root, "settings.json"),
+    promptsRoot: join(root, "prompts"),
+  }).start()
+  t.after(() => dashboard.close())
+
+  const state = await (await fetch(new URL("/api/state", dashboard.url))).json()
+  assert.match(state.replies[0].originalPreview, /val answer = 42/)
+  assert.doesNotMatch(state.replies[0].originalPreview, /[\u0600-\u06FF]/)
+  assert.match(state.files[0].originalPreview, /val answer = 42/)
+  assert.doesNotMatch(state.files[0].originalPreview, /[\u0600-\u06FF]/)
 })

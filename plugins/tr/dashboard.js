@@ -3,6 +3,7 @@ import { readFile, readdir, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, join, resolve, basename } from "node:path"
 import {
+  BACK_ICON_SVG,
   buildHtml,
   CHECK_ICON_SVG,
   CLIPBOARD_ICON_SVG,
@@ -260,6 +261,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 7px;
   margin: 6px 8px 8px;
   color: var(--muted-foreground);
   font-size: 11px;
@@ -267,6 +269,23 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
+.section-title .title-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-back {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--input);
+  background: var(--background);
+  color: var(--foreground);
+  border-radius: 6px;
+  cursor: pointer;
+  padding: 0;
+}
+.side-back:hover { background: var(--accent); }
+.side-back[hidden] { display: none; }
+.side-back svg { width: 13px; height: 13px; display: block; }
 .count {
   background: var(--secondary);
   color: var(--muted-foreground);
@@ -329,6 +348,34 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
 }
 .date-label { margin: 12px 8px 4px; color: var(--muted-foreground); font-size: 11px; font-weight: 500; }
 .empty-list { margin: 8px; color: var(--muted-foreground); font-size: 12px; }
+.session-rows { display: flex; flex-direction: column; gap: 4px; }
+.session-rows[hidden] { display: none; }
+.session-row {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: left;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--foreground);
+  border-radius: var(--radius);
+  padding: 8px 9px;
+  cursor: pointer;
+  transition: background-color 100ms ease;
+}
+.session-row:hover { background: var(--accent); }
+.session-row.active { background: var(--secondary); border-color: var(--border); }
+.session-row-preview {
+  font-size: 12px;
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  direction: auto;
+}
+.session-row-meta { font-size: 10.5px; color: var(--muted-foreground); }
 .main { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--background); }
 .toolbar {
   display: flex;
@@ -346,6 +393,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
 .toolbar .segment { padding: 2px; }
 .toolbar .segment button { padding: 4px 10px; font-size: 12px; }
 .toolbar .segment button:disabled { opacity: 0.4; cursor: default; }
+.nav-controls { display: flex; align-items: center; gap: 6px; }
+.nav-position { color: var(--muted-foreground); font-size: 11.5px; min-width: 42px; text-align: center; font-variant-numeric: tabular-nums; }
+.nav-controls .btn { padding: 5px 10px; font-size: 12px; }
 .btn {
   display: inline-flex;
   align-items: center;
@@ -472,27 +522,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
 }
 .empty-state h1 { margin: 0 0 8px; color: var(--foreground); font-size: 24px; font-weight: 600; letter-spacing: -0.01em; }
 .empty-state p { margin: 0; max-width: 470px; font-size: 13px; }
-.session-panel { flex: 1; min-height: 0; overflow: auto; padding: 22px 24px; }
-.session-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
-.session-head h2 { margin: 0; color: var(--foreground); font-size: 19px; font-weight: 600; direction: auto; }
-.session-head span { color: var(--muted-foreground); font-size: 12px; }
-.session-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
-.session-card {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  text-align: left;
-  border: 1px solid var(--border);
-  background: var(--card);
-  color: var(--card-foreground);
-  border-radius: calc(var(--radius) + 2px);
-  padding: 13px 14px;
-  cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease;
-}
-.session-card:hover { background: var(--accent); border-color: var(--ring); }
-.session-card-preview { font-size: 13px; line-height: 1.55; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; direction: auto; }
-.session-card-meta { font-size: 11px; color: var(--muted-foreground); }
 .prompt-editor { flex: 1; min-height: 0; overflow: auto; padding: 22px 24px; display: flex; flex-direction: column; gap: 16px; }
 .prompt-editor-head h2 { margin: 0; color: var(--foreground); font-size: 19px; font-weight: 600; }
 .prompt-field { display: flex; flex-direction: column; gap: 6px; color: var(--muted-foreground); font-size: 12px; font-weight: 500; }
@@ -615,8 +644,13 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
   <div class="workspace">
     <aside class="sidebar">
       <div class="side-group" id="sessions-group" hidden>
-        <div class="section-title"><span>Sessions</span><span class="count" id="sessions-count">0</span></div>
+        <div class="section-title">
+          <button class="side-back" id="session-back" type="button" title="Back to sessions" aria-label="Back to sessions" hidden>${BACK_ICON_SVG}</button>
+          <span class="title-text" id="sessions-heading">Sessions</span>
+          <span class="count" id="sessions-count">0</span>
+        </div>
         <div id="sessions-list"></div>
+        <div class="session-rows" id="session-rows" hidden></div>
       </div>
       <div class="side-group" id="skills-group">
         <div class="section-title"><span>Translated skills</span><span class="count" id="skills-count">0</span></div>
@@ -645,6 +679,11 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
       <div class="toolbar">
         <div class="crumb">Home / <strong id="crumb">Select a translation</strong></div>
         <div class="toolbar-actions">
+          <div class="nav-controls" id="nav-controls" hidden>
+            <button class="btn" id="nav-prev" type="button" disabled>Prev</button>
+            <span class="nav-position" id="nav-position"></span>
+            <button class="btn" id="nav-next" type="button" disabled>Next</button>
+          </div>
           <div class="segment" id="mode-toggle" hidden>
             <button type="button" data-view-mode="translated" class="active">Translation</button>
             <button type="button" data-view-mode="original">Original</button>
@@ -687,15 +726,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
         </section>
         <div class="empty-state" id="empty-state">
           <h1>/tr Translation Center</h1>
-          <p>Select a translation from the sidebar to view it here. Active translation progress also appears in this window.</p>
+          <p>Select a session from the sidebar to see its translations there, then choose a row to view the document here.</p>
         </div>
-        <section class="session-panel" id="session-panel" hidden aria-label="Session translations">
-          <div class="session-head">
-            <h2 id="session-title"></h2>
-            <span id="session-meta"></span>
-          </div>
-          <div class="session-cards" id="session-cards"></div>
-        </section>
         <section class="prompt-editor" id="prompt-editor" hidden aria-label="Prompt editor">
           <div class="prompt-editor-head">
             <h2 id="prompt-editor-title">New prompt</h2>
@@ -819,6 +851,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
   const clipboardGroup = document.getElementById("clipboard-group");
   const promptsGroup = document.getElementById("prompts-group");
   const sessionsList = document.getElementById("sessions-list");
+  const sessionRowsEl = document.getElementById("session-rows");
+  const sessionBack = document.getElementById("session-back");
+  const sessionsHeading = document.getElementById("sessions-heading");
   const skillsList = document.getElementById("skills-list");
   const filesList = document.getElementById("files-list");
   const repliesList = document.getElementById("replies-list");
@@ -836,6 +871,10 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
   const crumb = document.getElementById("crumb");
   const openFull = document.getElementById("open-full");
   const modeToggle = document.getElementById("mode-toggle");
+  const navControls = document.getElementById("nav-controls");
+  const navPrev = document.getElementById("nav-prev");
+  const navNext = document.getElementById("nav-next");
+  const navPosition = document.getElementById("nav-position");
   const promptActions = document.getElementById("prompt-actions");
   const promptCopy = document.getElementById("prompt-copy");
   const promptEdit = document.getElementById("prompt-edit");
@@ -853,10 +892,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
   const loadingTrack = document.getElementById("loading-track");
   const loadingFill = document.getElementById("loading-fill");
   const emptyState = document.getElementById("empty-state");
-  const sessionPanel = document.getElementById("session-panel");
-  const sessionTitleEl = document.getElementById("session-title");
-  const sessionMetaEl = document.getElementById("session-meta");
-  const sessionCardsEl = document.getElementById("session-cards");
   const frame = document.getElementById("content-frame");
   const previewPanel = document.getElementById("preview-panel");
   const previewTitle = document.getElementById("preview-title");
@@ -950,6 +985,18 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
     return String(text).toLowerCase().includes(query);
   };
 
+  const itemPreview = (item) => {
+    if (!item) return "";
+    return item.originalPreview || item.preview || item.sourceHash || "";
+  };
+
+  const matchesItem = (item, extra = "") =>
+    matchesSearch(
+      [item && item.originalPreview, item && item.preview, item && item.sourceHash, extra]
+        .filter(Boolean)
+        .join(" "),
+    );
+
   const has = (kind, id) => {
     if (kind === "skill") return state.skills.some((skill) => skill.id === id);
     if (kind === "file") return state.files.some((file) => file.sourceHash === id);
@@ -991,6 +1038,26 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
       })
       .filter(Boolean)
       .join(", ");
+  };
+
+  const visibleSkills = () =>
+    state.skills.filter((skill) => matchesSearch(skill.id));
+  const visibleFiles = () =>
+    state.files.filter((file) =>
+      matchesItem(file, [file.name || "", file.path || ""].join(" ")),
+    );
+  const visibleReplies = () => state.replies.filter((reply) => matchesItem(reply));
+  const visibleClipboard = () => state.clipboard.filter((item) => matchesItem(item));
+  const visibleSessions = () =>
+    state.sessions.filter(
+      (session) =>
+        matchesSearch(sessionTitle(session)) ||
+        state.replies.some((reply) => replyInSession(reply, session) && matchesItem(reply)),
+    );
+  const visibleSessionReplies = (session) => {
+    const all = state.replies.filter((reply) => replyInSession(reply, session));
+    if (!searchQuery.trim() || matchesSearch(sessionTitle(session))) return all;
+    return all.filter((reply) => matchesItem(reply));
   };
 
   const notifySupported =
@@ -1123,7 +1190,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
       kind = "clipboard";
     }
     if (!has(kind, id)) return;
-    select(kind, id);
+    select(kind, id, null, { viewMode: "translated" });
   };
 
   const notifyTranslationDone = (completed) => {
@@ -1230,7 +1297,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
         container.append(label);
       }
       const active = Boolean(selected && selected.kind === kind && selected.id === item.sourceHash);
-      const title = item.preview || item.sourceHash.slice(0, 12);
+      const title = itemPreview(item) || item.sourceHash.slice(0, 12);
       container.append(
         makeSideItem(icon, title, metaFor(item), active, () => select(kind, item.sourceHash), true),
       );
@@ -1252,48 +1319,88 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
     clipboardGroup.hidden = !showClipboard;
     promptsGroup.hidden = !showPrompts;
 
-    const visibleSessions = state.sessions.filter(
-      (session) =>
-        matchesSearch(sessionTitle(session)) ||
-        state.replies.some(
-          (reply) =>
-            replyInSession(reply, session) &&
-            matchesSearch((reply.preview || "") + " " + reply.sourceHash),
-        ),
-    );
-    sessionsCount.textContent = String(visibleSessions.length);
-    sessionsList.replaceChildren();
-    if (visibleSessions.length === 0) {
-      const empty = document.createElement("p");
-      empty.className = "empty-list";
-      empty.textContent =
-        state.sessions.length === 0 ? "No translated sessions yet" : "No matching results";
-      sessionsList.append(empty);
+    const filteredSessions = visibleSessions();
+    const activeSession =
+      selectedSessionKey && !selectedPromptId && !promptEditor
+        ? state.sessions.find((session) => sessionKey(session) === selectedSessionKey)
+        : null;
+    if (activeSession) {
+      const allReplies = state.replies.filter((reply) => replyInSession(reply, activeSession));
+      const visibleReplies = visibleSessionReplies(activeSession);
+      sessionsHeading.textContent = sessionTitle(activeSession);
+      sessionsCount.textContent = String(visibleReplies.length);
+      sessionBack.hidden = false;
+      sessionsList.hidden = true;
+      sessionRowsEl.hidden = false;
+      sessionRowsEl.replaceChildren();
+      if (visibleReplies.length === 0) {
+        const empty = document.createElement("p");
+        empty.className = "empty-list";
+        empty.textContent =
+          allReplies.length === 0 ? "No translated replies in this session" : "No matching results";
+        sessionRowsEl.append(empty);
+      } else {
+        for (const reply of visibleReplies) {
+          const row = document.createElement("button");
+          row.type = "button";
+          row.className =
+            "session-row" +
+            (selected && selected.kind === "reply" && selected.id === reply.sourceHash
+              ? " active"
+              : "");
+          const preview = document.createElement("span");
+          preview.className = "session-row-preview";
+          preview.dir = "auto";
+          preview.textContent = itemPreview(reply) || reply.sourceHash.slice(0, 12);
+          const meta = document.createElement("span");
+          meta.className = "session-row-meta";
+          meta.textContent = formatDate(reply.lastOpenedAt || reply.translatedAt);
+          row.append(preview, meta);
+          row.addEventListener("click", () =>
+            select("reply", reply.sourceHash, sessionKey(activeSession)),
+          );
+          sessionRowsEl.append(row);
+        }
+      }
     } else {
-      for (const session of visibleSessions) {
-        const key = sessionKey(session);
-        const active = Boolean(selectedSessionKey === key);
-        const replyCount = Number(session.count || 0);
-        const meta =
-          String(replyCount) +
-          (replyCount === 1 ? " reply" : " replies") +
-          (session.lastActivity ? " · " + formatDate(session.lastActivity) : "");
-        sessionsList.append(
-          makeSideItem(sideIcons.sessions, sessionTitle(session), meta, active, () => openSession(key), true),
-        );
+      sessionsHeading.textContent = "Sessions";
+      sessionsCount.textContent = String(filteredSessions.length);
+      sessionBack.hidden = true;
+      sessionRowsEl.hidden = true;
+      sessionRowsEl.replaceChildren();
+      sessionsList.hidden = false;
+      sessionsList.replaceChildren();
+      if (filteredSessions.length === 0) {
+        const empty = document.createElement("p");
+        empty.className = "empty-list";
+        empty.textContent =
+          state.sessions.length === 0 ? "No translated sessions yet" : "No matching results";
+        sessionsList.append(empty);
+      } else {
+        for (const session of filteredSessions) {
+          const key = sessionKey(session);
+          const replyCount = Number(session.count || 0);
+          const meta =
+            String(replyCount) +
+            (replyCount === 1 ? " reply" : " replies") +
+            (session.lastActivity ? " · " + formatDate(session.lastActivity) : "");
+          sessionsList.append(
+            makeSideItem(sideIcons.sessions, sessionTitle(session), meta, false, () => openSession(key), true),
+          );
+        }
       }
     }
 
-    const visibleSkills = state.skills.filter((skill) => matchesSearch(skill.id));
-    skillsCount.textContent = String(visibleSkills.length);
+    const filteredSkills = visibleSkills();
+    skillsCount.textContent = String(filteredSkills.length);
     skillsList.replaceChildren();
-    if (visibleSkills.length === 0) {
+    if (filteredSkills.length === 0) {
       const empty = document.createElement("p");
       empty.className = "empty-list";
       empty.textContent = state.skills.length === 0 ? "No translated skills yet" : "No matching results";
       skillsList.append(empty);
     } else {
-      for (const skill of visibleSkills) {
+      for (const skill of filteredSkills) {
         const active = Boolean(selected && selected.kind === "skill" && selected.id === skill.id);
         const fileCount = Number(skill.fileCount || 0);
         const meta =
@@ -1304,28 +1411,28 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
       }
     }
 
-    const visibleFiles = state.files.filter((file) => matchesSearch((file.name || "") + " " + (file.path || "")));
-    filesCount.textContent = String(visibleFiles.length);
+    const filteredFiles = visibleFiles();
+    filesCount.textContent = String(filteredFiles.length);
     filesList.replaceChildren();
-    if (visibleFiles.length === 0) {
+    if (filteredFiles.length === 0) {
       const empty = document.createElement("p");
       empty.className = "empty-list";
       empty.textContent = state.files.length === 0 ? "No translated files yet" : "No matching results";
       filesList.append(empty);
     } else {
-      for (const file of visibleFiles) {
+      for (const file of filteredFiles) {
         const active = Boolean(selected && selected.kind === "file" && selected.id === file.sourceHash);
         const meta = (file.path || "") + (file.lastOpenedAt || file.translatedAt ? " · " + formatDate(file.lastOpenedAt || file.translatedAt) : "");
         filesList.append(makeSideItem(sideIcons.files, file.name || file.sourceHash.slice(0, 12), meta, active, () => select("file", file.sourceHash), false));
       }
     }
 
-    const visibleReplies = state.replies.filter((reply) => matchesSearch(reply.preview || reply.sourceHash));
+    const filteredReplies = visibleReplies();
     renderDatedList({
       container: repliesList,
       countEl: repliesCount,
       allItems: state.replies,
-      visibleItems: visibleReplies,
+      visibleItems: filteredReplies,
       emptyWhenNone: "No translated replies yet",
       icon: sideIcons.reply,
       kind: "reply",
@@ -1336,12 +1443,12 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
       },
     });
 
-    const visibleClipboard = state.clipboard.filter((item) => matchesSearch(item.preview || item.sourceHash));
+    const filteredClipboard = visibleClipboard();
     renderDatedList({
       container: clipboardList,
       countEl: clipboardCount,
       allItems: state.clipboard,
-      visibleItems: visibleClipboard,
+      visibleItems: filteredClipboard,
       emptyWhenNone: "No translated text yet",
       icon: sideIcons.clipboard,
       kind: "clipboard",
@@ -1379,6 +1486,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
         );
       }
     }
+    updateNavControls();
   };
 
   const setFrameSource = (source) => {
@@ -1420,19 +1528,21 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
         );
       } else if (kind === "clipboard") {
         const item = state.clipboard.find((entry) => entry.sourceHash === id);
+        const preview = itemPreview(item);
         crumb.append(
           document.createTextNode(
-            "Clipboard · " + (item && item.preview ? item.preview.slice(0, 58) : id.slice(0, 12)),
+            "Clipboard · " + (preview ? preview.slice(0, 58) : id.slice(0, 12)),
           ),
         );
       } else {
         const reply =
           state.replies.find((item) => item.sourceHash === id) ||
           state.clipboard.find((item) => item.sourceHash === id);
+        const preview = itemPreview(reply);
         const prefix = session ? "" : "Reply history · ";
         crumb.append(
           document.createTextNode(
-            prefix + (reply && reply.preview ? reply.preview.slice(0, 58) : id.slice(0, 12)),
+            prefix + (preview ? preview.slice(0, 58) : id.slice(0, 12)),
           ),
         );
       }
@@ -1456,6 +1566,68 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
     crumb.textContent = "Select a translation";
   };
 
+  const navigationItems = () => {
+    if (selectedSessionKey) {
+      const session = state.sessions.find((item) => sessionKey(item) === selectedSessionKey);
+      if (!session) return [];
+      return visibleSessionReplies(session).map((reply) => ({
+        kind: "reply",
+        id: reply.sourceHash,
+      }));
+    }
+    if (!selected) return [];
+    if (selected.kind === "file") {
+      return visibleFiles().map((file) => ({ kind: "file", id: file.sourceHash }));
+    }
+    if (selected.kind === "skill") {
+      return visibleSkills().map((skill) => ({ kind: "skill", id: skill.id }));
+    }
+    if (selected.kind === "clipboard") {
+      return visibleClipboard().map((item) => ({ kind: "clipboard", id: item.sourceHash }));
+    }
+    return visibleReplies().map((reply) => ({ kind: "reply", id: reply.sourceHash }));
+  };
+
+  const navigationState = () => {
+    const items = navigationItems();
+    if (!selected) return { items, index: -1 };
+    const index = items.findIndex(
+      (item) => item.kind === selected.kind && item.id === selected.id,
+    );
+    return { items, index };
+  };
+
+  const updateNavControls = () => {
+    if (!navControls) return;
+    if (
+      !selected ||
+      showingActiveOriginal ||
+      selectedPromptId ||
+      promptEditor
+    ) {
+      navControls.hidden = true;
+      return;
+    }
+    const { items, index } = navigationState();
+    if (index < 0) {
+      navControls.hidden = true;
+      return;
+    }
+    navControls.hidden = false;
+    navPrev.disabled = index <= 0;
+    navNext.disabled = index >= items.length - 1;
+    navPosition.textContent = index + 1 + " / " + items.length;
+  };
+
+  const navigateSelected = (delta) => {
+    const { items, index } = navigationState();
+    if (index < 0) return;
+    const target = items[index + delta];
+    if (!target) return;
+    const mode = viewMode;
+    select(target.kind, target.id, selectedSessionKey, { viewMode: mode });
+  };
+
   const updateModeToggle = () => {
     if (!selected || showingActiveOriginal) {
       modeToggle.hidden = true;
@@ -1475,7 +1647,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
     }
   };
 
-  const select = (kind, id, fromSessionKey = null) => {
+  const select = (kind, id, fromSessionKey = null, options = {}) => {
     if (!has(kind, id)) return;
     const changed = !selected || selected.kind !== kind || selected.id !== id;
     selected = { kind, id };
@@ -1484,9 +1656,17 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
     promptEditor = null;
     promptEditorPanel.hidden = true;
     promptActions.hidden = true;
-    if (changed) viewMode = "translated";
+    if (changed) {
+      if (options.viewMode === "original" || options.viewMode === "translated") {
+        viewMode =
+          options.viewMode === "original" && !hasOriginal(kind, id)
+            ? "translated"
+            : options.viewMode;
+      } else {
+        viewMode = hasOriginal(kind, id) ? "original" : "translated";
+      }
+    }
     showingActiveOriginal = null;
-    sessionPanel.hidden = true;
     updateFrameSource();
     frame.hidden = false;
     emptyState.hidden = true;
@@ -1495,7 +1675,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
     window.history.replaceState(null, "", "#" + kind + "=" + encodeURIComponent(id));
     renderLists();
     updateModeToggle();
-    renderSessionPanel();
     renderPromptView();
   };
 
@@ -1506,7 +1685,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
     promptEditor = null;
     viewMode = "translated";
     showingActiveOriginal = null;
-    sessionPanel.hidden = true;
     promptEditorPanel.hidden = true;
     promptActions.hidden = true;
     frame.hidden = true;
@@ -1514,65 +1692,15 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
     emptyState.hidden = false;
     openFull.disabled = true;
     modeToggle.hidden = true;
+    navControls.hidden = true;
     renderCrumb();
     renderLists();
     renderPromptView();
   };
 
-  const renderSessionPanel = () => {
-    const activeKey =
-      !selected && !selectedPromptId && !promptEditor && !showingActiveOriginal
-        ? selectedSessionKey
-        : null;
-    if (!activeKey) {
-      sessionPanel.hidden = true;
-      return;
-    }
-    const session = state.sessions.find((item) => sessionKey(item) === activeKey);
-    if (!session) {
-      sessionPanel.hidden = true;
-      return;
-    }
-    const allReplies = state.replies.filter((reply) => replyInSession(reply, session));
-    const titleMatched = matchesSearch(sessionTitle(session));
-    const visibleReplies =
-      !searchQuery.trim() || titleMatched
-        ? allReplies
-        : allReplies.filter((reply) =>
-            matchesSearch((reply.preview || "") + " " + reply.sourceHash),
-          );
-    sessionPanel.hidden = false;
-    frame.hidden = true;
-    emptyState.hidden = true;
-    sessionTitleEl.textContent = sessionTitle(session);
-    sessionMetaEl.textContent =
-      String(allReplies.length) +
-      (allReplies.length === 1 ? " translation" : " translations") +
-      (session.lastActivity ? " · " + formatDate(session.lastActivity) : "");
-    sessionCardsEl.replaceChildren();
-    if (visibleReplies.length === 0) {
-      const empty = document.createElement("p");
-      empty.className = "empty-list";
-      empty.textContent =
-        allReplies.length === 0 ? "No translated replies in this session" : "No matching results";
-      sessionCardsEl.append(empty);
-      return;
-    }
-    for (const reply of visibleReplies) {
-      const card = document.createElement("button");
-      card.type = "button";
-      card.className = "session-card";
-      const preview = document.createElement("span");
-      preview.className = "session-card-preview";
-      preview.dir = "auto";
-      preview.textContent = reply.preview || reply.sourceHash.slice(0, 12);
-      const meta = document.createElement("span");
-      meta.className = "session-card-meta";
-      meta.textContent = formatDate(reply.lastOpenedAt || reply.translatedAt);
-      card.append(preview, meta);
-      card.addEventListener("click", () => select("reply", reply.sourceHash, activeKey));
-      sessionCardsEl.append(card);
-    }
+  const closeSession = () => {
+    clearSelection();
+    window.history.replaceState(null, "", window.location.pathname);
   };
 
   const openSession = (key) => {
@@ -1581,19 +1709,20 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
     selectedPromptId = null;
     promptEditor = null;
     selectedSessionKey = key;
+    currentTab = "sessions";
     viewMode = "translated";
     showingActiveOriginal = null;
-    frame.hidden = true;
     promptEditorPanel.hidden = true;
     promptActions.hidden = true;
+    frame.hidden = true;
     setFrameSource("about:blank");
-    emptyState.hidden = true;
+    emptyState.hidden = false;
     openFull.disabled = true;
     modeToggle.hidden = true;
+    navControls.hidden = true;
     window.history.replaceState(null, "", "#session=" + encodeURIComponent(key));
     renderCrumb();
     renderLists();
-    renderSessionPanel();
     renderPromptView();
   };
 
@@ -1608,7 +1737,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
     if (promptEditor) {
       promptEditorPanel.hidden = false;
       promptActions.hidden = true;
-      sessionPanel.hidden = true;
       frame.hidden = true;
       emptyState.hidden = true;
       openFull.disabled = true;
@@ -1631,7 +1759,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
       return;
     }
     promptActions.hidden = false;
-    sessionPanel.hidden = true;
     emptyState.hidden = true;
     frame.hidden = false;
     openFull.disabled = false;
@@ -1657,7 +1784,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
     renderCrumb();
     renderLists();
     updateModeToggle();
-    renderSessionPanel();
     renderPromptView();
   };
 
@@ -1675,7 +1801,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
     renderCrumb();
     renderLists();
     updateModeToggle();
-    renderSessionPanel();
     renderPromptView();
     promptTitleInput.focus();
   };
@@ -2015,6 +2140,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
       applySettings(state.settings);
       settingsLoaded = true;
     }
+    let initialExplicitHash = false;
     if (!initialized) {
       initialized = true;
       currentTab = settings.defaultTab || "all";
@@ -2022,15 +2148,20 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
       if (fromHash && fromHash.kind === "session") {
         if (state.sessions.some((session) => sessionKey(session) === fromHash.id)) {
           selectedSessionKey = fromHash.id;
+          currentTab = "sessions";
+          initialExplicitHash = true;
         }
       } else if (fromHash && fromHash.kind === "prompt") {
         if (fromHash.id === "new") {
           promptEditor = { mode: "new", id: null, title: "", body: "", error: "" };
+          initialExplicitHash = true;
         } else if (promptById(fromHash.id)) {
           selectedPromptId = fromHash.id;
+          initialExplicitHash = true;
         }
       } else if (fromHash && has(fromHash.kind, fromHash.id)) {
         selected = fromHash;
+        initialExplicitHash = true;
       }
       if (settings.notifyOnFinish !== false) requestNotifyPermission();
     }
@@ -2042,7 +2173,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
     if (state.completed && state.completed.key !== lastCompletedKey) {
       const completed = state.completed;
       lastCompletedKey = completed.key;
-      if (settings.autoSelectLatest !== false && !promptEditor) {
+      if (settings.autoSelectLatest !== false && !promptEditor && !initialExplicitHash) {
         openCompletedTranslation(completed);
       }
       if (!completedIsInitial && completed.translated === true) {
@@ -2053,7 +2184,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
     if (!selected) {
       if (!selectedSessionKey && !selectedPromptId && !promptEditor) {
         const recent = mostRecent();
-        if (recent && has(recent.kind, recent.id)) select(recent.kind, recent.id);
+        if (recent && has(recent.kind, recent.id)) {
+          select(recent.kind, recent.id, null, { viewMode: "translated" });
+        }
       }
     } else if (!has(selected.kind, selected.id)) {
       clearSelection();
@@ -2078,7 +2211,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
     if (activeKey) {
       if (showingActiveOriginal !== activeKey) {
         showingActiveOriginal = activeKey;
-        sessionPanel.hidden = true;
         setFrameSource("/api/active/original?job=" + encodeURIComponent(activeKey));
         frame.hidden = false;
         emptyState.hidden = true;
@@ -2087,7 +2219,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
       }
       renderLists();
       updateModeToggle();
-      renderSessionPanel();
       renderPromptView();
       return;
     }
@@ -2098,7 +2229,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
         frame.hidden = false;
         emptyState.hidden = true;
         renderCrumb();
-      } else if (selectedSessionKey || selectedPromptId || promptEditor) {
+      } else if (selectedPromptId || promptEditor) {
         renderCrumb();
       } else {
         setFrameSource("about:blank");
@@ -2110,7 +2241,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
     }
     renderLists();
     updateModeToggle();
-    renderSessionPanel();
     renderPromptView();
   };
 
@@ -2215,16 +2345,15 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
     tab.addEventListener("click", () => {
       currentTab = tab.dataset.tab || "all";
       renderLists();
-      renderSessionPanel();
       renderPromptView();
     });
   }
   searchInput.addEventListener("input", () => {
     searchQuery = searchInput.value;
     renderLists();
-    renderSessionPanel();
     renderPromptView();
   });
+  sessionBack.addEventListener("click", closeSession);
   openFull.addEventListener("click", () => {
     if (!frame.hidden && frame.src && frame.src !== "about:blank") {
       window.open(frame.src, "_blank", "noopener");
@@ -2237,6 +2366,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
     updateFrameSource();
     updateModeToggle();
   });
+  navPrev.addEventListener("click", () => navigateSelected(-1));
+  navNext.addEventListener("click", () => navigateSelected(1));
   window.addEventListener("hashchange", () => {
     const fromHash = hashSelection();
     if (!fromHash) return;
@@ -2314,6 +2445,17 @@ function previewOf(markdown) {
     .replace(/`([^`]*)`/g, "$1")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/[#>*_~|]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 180)
+}
+
+function originalPreviewOf(markdown) {
+  const plain = previewOf(markdown)
+  if (plain) return plain
+  return String(markdown)
+    .replace(/```[^\n]*/g, " ")
+    .replace(/`/g, "")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 180)
@@ -2939,10 +3081,21 @@ export class TrDashboard {
       } catch {
         hasOriginal = false
       }
+      let originalPreview = preview
+      if (hasOriginal) {
+        try {
+          originalPreview =
+            originalPreviewOf(await readFile(join(this.repliesRoot, entry.sourceHash, "source.md"), "utf8")) ||
+            preview
+        } catch {
+          originalPreview = preview
+        }
+      }
       const types = normalizeHistoryTypes(entry)
       const base = {
         sourceHash: entry.sourceHash,
         preview,
+        originalPreview,
         translatedAt: typeof entry.translatedAt === "string" ? entry.translatedAt : null,
         lastOpenedAt: typeof entry.lastOpenedAt === "string" ? entry.lastOpenedAt : null,
         hasOriginal,
@@ -2992,12 +3145,23 @@ export class TrDashboard {
       } catch {
         hasOriginal = false
       }
+      let originalPreview = preview
+      if (hasOriginal) {
+        try {
+          originalPreview =
+            originalPreviewOf(await readFile(join(this.filesRoot, entry.sourceHash, "source.md"), "utf8")) ||
+            preview
+        } catch {
+          originalPreview = preview
+        }
+      }
       const sourcePath = typeof entry.sourcePath === "string" ? entry.sourcePath : ""
       files.push({
         sourceHash: entry.sourceHash,
         name: typeof entry.fileName === "string" && entry.fileName ? entry.fileName : basename(sourcePath) || entry.sourceHash.slice(0, 12),
         path: sourcePath,
         preview,
+        originalPreview,
         translatedAt: typeof entry.translatedAt === "string" ? entry.translatedAt : null,
         lastOpenedAt: typeof entry.lastOpenedAt === "string" ? entry.lastOpenedAt : null,
         hasOriginal,
