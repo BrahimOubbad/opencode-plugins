@@ -3,6 +3,12 @@ import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
+import {
+  extractAssistantMarkdown,
+  extractAssistantReplies,
+  extractAssistantReply,
+  extractLastAssistantMarkdown,
+} from "../lib.js"
 import { translateReplyWithCache } from "../reply.js"
 
 async function createTempDir(t) {
@@ -303,4 +309,30 @@ test("treats legacy history entries as replies and adds sessions when reopened",
   })
   updated = JSON.parse(await readFile(titleUnavailable.historyFile, "utf8"))
   assert.deepEqual(updated.entries[0].sessions, [{ id: "abcdef123456", title: "Real title" }])
+})
+
+test("extracts assistant replies by number from the end", () => {
+  const messages = [
+    { type: "user", content: [{ type: "text", text: "First prompt" }] },
+    { type: "assistant", content: [{ type: "text", text: "First reply" }] },
+    { type: "assistant", content: [{ type: "tool_use", name: "read" }] },
+    { info: { role: "assistant" }, parts: [{ type: "output_text", content: "Second reply" }] },
+    { type: "user", content: [{ type: "text", text: "Second prompt" }] },
+    { type: "assistant", content: [{ type: "text", text: "Third reply" }] },
+  ]
+
+  assert.deepEqual(extractAssistantReplies(messages), [
+    "Third reply",
+    "Second reply",
+    "First reply",
+  ])
+  assert.equal(extractAssistantMarkdown(messages, 1), "Third reply")
+  assert.equal(extractAssistantMarkdown(messages, 2), "Second reply")
+  assert.equal(extractAssistantMarkdown(messages, 3), "First reply")
+  assert.equal(extractAssistantMarkdown(messages, 4), "")
+  assert.deepEqual(extractAssistantReply(messages, 2), { text: "Second reply", count: 2 })
+  assert.deepEqual(extractAssistantReply(messages, 4), { text: "", count: 3 })
+  assert.deepEqual(extractAssistantReply(null, 1), { text: "", count: 0 })
+  assert.equal(extractLastAssistantMarkdown(messages), "Third reply")
+  assert.deepEqual(extractAssistantReplies(null), [])
 })

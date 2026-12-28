@@ -34,7 +34,7 @@ function splitArguments(raw) {
 
 export function parseTrArguments(input) {
   let raw = String(input ?? "").trim()
-  if (!raw) return { mode: "reply", force: false }
+  if (!raw) return { mode: "reply", replyIndex: 1, force: false }
 
   let force = false
   while (true) {
@@ -43,7 +43,7 @@ export function parseTrArguments(input) {
     force = true
     raw = raw.slice(leadingFlag[0].length).trim()
   }
-  if (!raw) return { mode: "reply", force }
+  if (!raw) return { mode: "reply", replyIndex: 1, force }
 
   const tokens = splitArguments(raw).filter(Boolean)
   const names = []
@@ -58,7 +58,7 @@ export function parseTrArguments(input) {
 
   if (raw.startsWith("@")) {
     if (names.length !== 1) {
-      throw new Error("Usage: /tr [--force] [@skill-name | file.md | text]")
+      throw new Error("Usage: /tr [--force] [reply-number | @skill-name | file.md | text]")
     }
     const name = names[0]
     const candidate = name.slice(1)
@@ -77,8 +77,20 @@ export function parseTrArguments(input) {
       return { mode: "file", filePath: name, force: targetForce }
     }
     const withoutTrailingFlags = raw.replace(/(?:\s+(?:--force|-f))+\s*$/, "")
-    if (withoutTrailingFlags === name && SKILL_ID_PATTERN.test(name)) {
-      return { mode: "skill", skillId: name, force: targetForce }
+    if (withoutTrailingFlags === name) {
+      if (/^-?\d+$/.test(name)) {
+        const replyIndex = Number(name)
+        if (!Number.isSafeInteger(replyIndex)) {
+          throw new Error("Reply number is too large")
+        }
+        if (replyIndex < 1) {
+          throw new Error("Reply number must be 1 or greater")
+        }
+        return { mode: "reply", replyIndex, force: targetForce }
+      }
+      if (SKILL_ID_PATTERN.test(name)) {
+        return { mode: "skill", skillId: name, force: targetForce }
+      }
     }
   }
 

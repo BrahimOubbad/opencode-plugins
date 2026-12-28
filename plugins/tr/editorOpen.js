@@ -17,6 +17,24 @@ function isFile(path) {
   }
 }
 
+function isDirectory(path) {
+  try {
+    return statSync(path).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+export function chooseExistingDirectory(candidates) {
+  const list = Array.isArray(candidates) ? candidates : [candidates]
+  for (const candidate of list) {
+    if (typeof candidate !== "string" || !candidate.trim()) continue
+    const resolved = resolve(candidate.trim())
+    if (isDirectory(resolved)) return resolved
+  }
+  return null
+}
+
 function isExecutable(path) {
   try {
     if (!statSync(path).isFile()) return false
@@ -95,21 +113,71 @@ function toolboxStudioCommands(env) {
   return commands
 }
 
+function resolveExplicitCommand(explicit, env) {
+  const value = String(explicit ?? "").trim()
+  if (!value) return null
+  if (isAbsolute(value)) return isExecutable(value) ? value : null
+  return findInPath(value, env)
+}
+
+function vscodeKnownPaths(env, platform) {
+  const home = env.HOME || homedir()
+  const paths = []
+  if (platform === "darwin") {
+    for (const base of ["/Applications", join(home, "Applications")]) {
+      paths.push(join(base, "Visual Studio Code.app", "Contents", "Resources", "app", "bin", "code"))
+    }
+  } else if (platform === "win32") {
+    const bases = [
+      env.LOCALAPPDATA && join(env.LOCALAPPDATA, "Programs", "Microsoft VS Code"),
+      env.PROGRAMFILES && join(env.PROGRAMFILES, "Microsoft VS Code"),
+      env["PROGRAMFILES(X86)"] && join(env["PROGRAMFILES(X86)"], "Microsoft VS Code"),
+    ]
+    for (const base of bases) {
+      if (!base) continue
+      paths.push(join(base, "Code.exe"), join(base, "bin", "code.cmd"))
+    }
+  }
+  return paths
+}
+
+function hasMacVSCodeApp(env) {
+  const home = env.HOME || homedir()
+  for (const base of ["/Applications", join(home, "Applications")]) {
+    if (isDirectory(join(base, "Visual Studio Code.app"))) return true
+  }
+  return false
+}
+
+export function collectSessionDirectoryCandidates(options = {}) {
+  const candidates = []
+  const push = (value) => {
+    if (typeof value === "string" && value.trim()) candidates.push(value.trim())
+  }
+  const sessionResponse = options.sessionResponse
+  for (const info of [sessionResponse?.data, sessionResponse]) {
+    push(info?.directory)
+    push(info?.cwd)
+    push(info?.path)
+    push(info?.project?.directory)
+    push(info?.workspace?.directory)
+  }
+  const params = options.route?.params
+  for (const key of ["directory", "path", "cwd"]) push(params?.[key])
+  for (const directory of Array.isArray(options.baseDirectories) ? options.baseDirectories : []) {
+    push(directory)
+  }
+  return [...new Set(candidates)]
+}
+
 export async function findAndroidStudioCommand(options = {}) {
   const env = options.env ?? process.env
-  const explicit = (
+  const explicit =
     options.command ??
     env.OPENCODE_TR_EDITOR_COMMAND ??
     ""
-  ).trim()
-  if (explicit) {
-    if (isAbsolute(explicit)) {
-      if (isExecutable(explicit)) return explicit
-    } else {
-      const found = findInPath(explicit, env)
-      if (found) return found
-    }
-  }
+  const resolvedExplicit = resolveExplicitCommand(explicit, env)
+  if (resolvedExplicit) return resolvedExplicit
   for (const name of ["android-studio", "studio"]) {
     const found = findInPath(name, env)
     if (found) return found
@@ -119,12 +187,44 @@ export async function findAndroidStudioCommand(options = {}) {
   return null
 }
 
+export async function findVSCodeCommand(options = {}) {
+  const env = options.env ?? process.env
+  const platform = options.platform ?? process.platform
+  const explicit =
+    options.command ??
+    env.OPENCODE_TR_VSCODE_COMMAND ??
+    ""
+  const resolvedExplicit = resolveExplicitCommand(explicit, env)
+  if (resolvedExplicit) return resolvedExplicit
+  const names =
+    platform === "win32"
+      ? ["code.cmd", "code-insiders.cmd", "codium.cmd", "code"]
+      : ["code", "code-insiders", "codium"]
+  for (const name of names) {
+    const found = findInPath(name, env)
+    if (found) return found
+  }
+  for (const candidate of vscodeKnownPaths(env, platform)) {
+    if (isExecutable(candidate)) return candidate
+  }
+  return null
+}
+
+function resolveLaunchCommand(command, args, options = {}) {
+  const platform = options.platform ?? process.platform
+  if (platform === "win32" && /\.(?:cmd|bat)$/i.test(command)) {
+    return { command: "cmd.exe", args: ["/d", "/s", "/c", command, ...args] }
+  }
+  return { command, args }
+}
+
 function launchDetached(command, args, options = {}) {
   const spawnImpl = options.spawnImpl ?? spawn
+  const launch = resolveLaunchCommand(command, args, options)
   return new Promise((resolveLaunch) => {
     let child
     try {
-      child = spawnImpl(command, args, { detached: true, stdio: "ignore", env: options.env })
+      child = spawnImpl(launch.command, launch.args, { detached: true, stdio: "ignore", env: options.env })
     } catch {
       resolveLaunch(false)
       return
@@ -161,6 +261,82 @@ export async function openWithSystem(target, options = {}) {
   if (typeof target !== "string" || !target || UNSAFE_HREF_PATTERN.test(target)) return false
   const [command, args] = openExternalArgs(target, options.platform)
   return launchDetached(command, args, options)
+}
+
+export async function openFolderInVSCode(options = {}) {
+  const directory = chooseExistingDirectory(options.directories ?? options.directory)
+  if (!directory) {
+    return { opened: false, method: "vscode", error: "Session folder not found" }
+  }
+  const env = options.env ?? process.env
+  const platform = options.platform ?? process.platform
+  let command =
+    options.command !== undefined
+      ? options.command
+      : typeof options.findCommand === "function"
+        ? await options.findCommand()
+        : await findVSCodeCommand({ env, platform })
+  let args = [directory]
+  if (!command && options.command === undefined && platform === "darwin" && hasMacVSCodeApp(env)) {
+    command = "open"
+    args = ["-a", "Visual Studio Code", directory]
+  }
+  if (!command) {
+    return {
+      opened: false,
+      method: "vscode",
+      directory,
+      error: "VS Code command not found (expected `code` in PATH)",
+    }
+  }
+  const spawnOptions = { spawnImpl: options.spawnImpl, env: options.env, platform }
+  const opened = await launchDetached(command, args, spawnOptions)
+  if (!opened) {
+    return {
+      opened: false,
+      method: "vscode",
+      directory,
+      command,
+      args,
+      error: "Failed to launch VS Code",
+    }
+  }
+  return { opened: true, method: "vscode", directory, command, args }
+}
+
+export async function openFolderInAndroidStudio(options = {}) {
+  const directory = chooseExistingDirectory(options.directories ?? options.directory)
+  if (!directory) {
+    return { opened: false, method: "android-studio", error: "Session folder not found" }
+  }
+  const command =
+    options.command !== undefined
+      ? options.command
+      : typeof options.findCommand === "function"
+        ? await options.findCommand()
+        : await findAndroidStudioCommand({ env: options.env })
+  if (!command) {
+    return {
+      opened: false,
+      method: "android-studio",
+      directory,
+      error: "Android Studio command not found",
+    }
+  }
+  const args = [directory]
+  const spawnOptions = { spawnImpl: options.spawnImpl, env: options.env, platform: options.platform }
+  const opened = await launchDetached(command, args, spawnOptions)
+  if (!opened) {
+    return {
+      opened: false,
+      method: "android-studio",
+      directory,
+      command,
+      args,
+      error: "Failed to launch Android Studio",
+    }
+  }
+  return { opened: true, method: "android-studio", directory, command, args }
 }
 
 export async function openFileInEditor(options = {}) {

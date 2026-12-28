@@ -7,9 +7,11 @@ page with syntax-highlighted code.
 ## Features
 
 - `/tr` translates the last assistant reply to Arabic, records the originating OpenCode session, caches the translation, and appends it to local reply history.
+- `/tr <number>` selects an earlier assistant reply counted from the end: `/tr 2` translates the second-last reply with text.
 - `/tr <text>` translates inline Markdown text (single or multi-line) directly and files it under **Clipboard**; `/tr --force <text>` forces re-translation.
 - `/tr path/to/file.md` (for example `/tr AGENTS.md`) translates a Markdown file relative to the current project directory or by absolute/quoted path; `/tr --force file.md` forces re-translation.
 - `/tr @skill-name` translates an installed skill folder (for example `/tr @jetpack-compose-performance`) into a multi-page Arabic HTML viewer.
+- `/open-vs` and `/open-android` open the current session's project folder in VS Code or Android Studio without adding anything to the chat history.
 - A single browser translation center lists all translated skills, Markdown files, replies, sessions, clipboard text, and saved prompts in one page; selecting an item shows it in the main pane.
 - A global **Prompts** section saves reusable Markdown prompts with title/body/timestamps, add/edit/delete, copy-to-clipboard, and search.
 - English LTR dashboard UI with a shadcn/ui-inspired design system (CSS variables, light/dark/system themes, tabs, cards, inputs, dialogs, buttons); offline single-page implementation with no frontend build step.
@@ -85,6 +87,15 @@ fresh translation:
 
 Aliases `/tm` and `/ar` do the same thing.
 
+To translate an earlier assistant reply, count from the end (skipping assistant messages without
+text):
+
+```text
+/tr 2
+```
+
+`/tr` and `/tr 1` both translate the latest reply, `/tr 2` the one before it, and so on.
+
 ### Translate a Markdown file
 
 Pass a `.md` file path:
@@ -145,6 +156,22 @@ or:
 ```text
 /tr --force @jetpack-compose-performance
 ```
+
+### Open the session folder in an editor
+
+Open the current session's project folder directly in an editor without sending anything to the
+model or adding messages to the chat history:
+
+```text
+/open-vs
+/open-android
+```
+
+`/open-vs` runs the detected `code` command (override with `OPENCODE_TR_VSCODE_COMMAND`, with
+common macOS/Windows app-install fallbacks), and
+`/open-android` reuses the detected Android Studio command (`android-studio`, `studio`, or JetBrains
+Toolbox). The folder is resolved from the current session's project directory, falling back to the
+current OpenCode location and then the plugin process working directory.
 
 ## Translation center
 

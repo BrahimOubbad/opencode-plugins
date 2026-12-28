@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import { createSignal, onCleanup, Show } from "solid-js"
-import { extractLastAssistantMarkdown, focusBrowserWindow, openInBrowser } from "./lib.js"
+import { extractAssistantReply, focusBrowserWindow, openInBrowser } from "./lib.js"
 import {
   buildSkillHtml,
   parseTrArguments,
@@ -10,6 +10,11 @@ import {
 import { translateReplyWithCache } from "./reply.js"
 import { startDashboardServer } from "./dashboard.js"
 import { translateMarkdownFileWithCache } from "./file.js"
+import {
+  collectSessionDirectoryCandidates,
+  openFolderInAndroidStudio,
+  openFolderInVSCode,
+} from "./editorOpen.js"
 
 const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
 
@@ -34,6 +39,52 @@ function baseDirectories(context) {
   }
   directories.push(process.cwd())
   return [...new Set(directories)]
+}
+
+async function currentSessionDirectories(context) {
+  let route = null
+  let sessionResponse = null
+  try {
+    route = context.ui.router.current()
+    const isSession = route?.type === "session" || route?.name === "session"
+    const sessionID = route?.sessionID ?? route?.params?.sessionID
+    if (isSession && sessionID) {
+      sessionResponse = await Promise.resolve()
+        .then(() => context.client.session.get({ sessionID }))
+        .catch(() => null)
+    }
+  } catch {
+    // Fall back to OpenCode location directories.
+  }
+  return collectSessionDirectoryCandidates({
+    sessionResponse,
+    route,
+    baseDirectories: baseDirectories(context),
+  })
+}
+
+async function openSessionFolder(context, editor) {
+  const directories = await currentSessionDirectories(context)
+  const result =
+    editor === "vscode"
+      ? await openFolderInVSCode({ directories })
+      : await openFolderInAndroidStudio({ directories })
+  if (result.opened) {
+    context.ui.toast.show({
+      message:
+        (editor === "vscode" ? "Opened in VS Code: " : "Opened in Android Studio: ") +
+        result.directory,
+      variant: "info",
+      duration: 2500,
+    })
+    return
+  }
+  context.ui.toast.show({
+    title: editor === "vscode" ? "/open-vs failed" : "/open-android failed",
+    message: result.error || "Could not open session folder",
+    variant: "error",
+    duration: 5000,
+  })
 }
 
 function formatSkillProgress(progress) {
@@ -154,6 +205,8 @@ export default {
               command.mode === "file"
                 ? command.filePath.split(/[\\/]/).pop() || command.filePath
                 : ""
+            const replyIndex = command.mode === "reply" ? command.replyIndex || 1 : 1
+            const replyLabel = command.mode === "reply" && replyIndex > 1 ? `/tr ${replyIndex}` : "/tr"
             setStatus(
               command.mode === "skill"
                 ? `/tr @${command.skillId}`
@@ -161,7 +214,7 @@ export default {
                   ? `/tr ${initialFileLabel}`
                   : command.mode === "text"
                     ? "/tr text"
-                    : "/tr",
+                    : replyLabel,
             )
             let dashboard = null
             try {
@@ -357,8 +410,16 @@ export default {
                     .catch(() => null),
                 ])
                 const messages = Array.isArray(contextResponse) ? contextResponse : contextResponse?.data ?? []
-                markdown = extractLastAssistantMarkdown(messages)
-                if (!markdown) throw new Error("No assistant reply with text found in this session")
+                const reply = extractAssistantReply(messages, replyIndex)
+                if (reply.count === 0) {
+                  throw new Error("No assistant reply with text found in this session")
+                }
+                if (!reply.text) {
+                  throw new Error(
+                    `Reply ${replyIndex} not found — this session has ${reply.count} assistant ${reply.count === 1 ? "reply" : "replies"} with text`,
+                  )
+                }
+                markdown = reply.text
                 const sessionInfo = sessionResponse?.data ?? sessionResponse
                 session = {
                   id: sessionID,
@@ -367,8 +428,12 @@ export default {
               }
 
               const jobKind = inlineText ? "clipboard" : "reply"
-              const jobTitle = inlineText ? "/tr text" : "/tr"
-              const jobMessage = inlineText ? "Translating text…" : "Translating last reply…"
+              const jobTitle = inlineText ? "/tr text" : replyLabel
+              const jobMessage = inlineText
+                ? "Translating text…"
+                : replyIndex > 1
+                  ? `Translating reply ${replyIndex}…`
+                  : "Translating last reply…"
               dashboard = await getDashboard()
               const previewEnabled = dashboard.settings.previewBeforeTranslate !== false
               showDashboard(dashboard)
@@ -398,7 +463,7 @@ export default {
                 editorLinkTemplate: dashboard.settings.editorLinkTemplate,
                 confirmPreview: previewEnabled
                   ? async (preview) => {
-                      setStatus("/tr preview")
+                      setStatus(`${replyLabel} preview`)
                       const confirmed = await dashboard.requestPreview({
                         kind: "reply",
                         id: null,
@@ -407,16 +472,16 @@ export default {
                         source: preview.source,
                         projectDirectory,
                       })
-                      setStatus("/tr")
+                      setStatus(replyLabel)
                       return confirmed
                     }
                   : undefined,
                 onProgress: (progress) => {
                   if (progress.phase === "cached") {
-                    setStatus("/tr cached")
+                    setStatus(`${replyLabel} cached`)
                   } else {
                     startJob(progress.source)
-                    setStatus("/tr")
+                    setStatus(replyLabel)
                     dashboard.update({ message: jobMessage, progress: null })
                   }
                 },
@@ -436,7 +501,9 @@ export default {
                   title: "/tr cached",
                   message: inlineText
                     ? "Opened archived translation for this text"
-                    : "Opened archived translation for the last reply",
+                    : replyIndex > 1
+                      ? `Opened archived translation for reply ${replyIndex}`
+                      : "Opened archived translation for the last reply",
                   variant: "info",
                   duration: 3000,
                 })
@@ -453,6 +520,28 @@ export default {
               setStatus("/tr")
               setActive((count) => Math.max(0, count - 1))
             }
+          },
+        },
+        {
+          id: "tm.open-vs",
+          title: "Open session folder in VS Code",
+          description: "Open the current session's project folder in Visual Studio Code",
+          group: "Session",
+          palette: true,
+          slash: { name: "open-vs" },
+          run: async () => {
+            await openSessionFolder(context, "vscode")
+          },
+        },
+        {
+          id: "tm.open-android",
+          title: "Open session folder in Android Studio",
+          description: "Open the current session's project folder in Android Studio",
+          group: "Session",
+          palette: true,
+          slash: { name: "open-android" },
+          run: async () => {
+            await openSessionFolder(context, "android")
           },
         },
       ],

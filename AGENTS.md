@@ -23,11 +23,15 @@ self-contained with its own `package.json`, lockfile, tests, and runtime depende
 
 ## `/tr` architecture (`plugins/tr/`)
 
-- `tui.tsx`: OpenCode TUI command `/tr` (aliases `/tm`, `/ar`, `arguments: true`). Routes to reply
-  translation (records the current session id and title), inline Markdown text translation
-  (`/tr <text>`, tagged `clipboard`), skill translation, Markdown file
-  translation (`/tr AGENTS.md`), or shows a usage error for invalid arguments; starts the local dashboard lazily and opens the browser only when
-  `dashboard.clientCount === 0`.
+- `tui.tsx`: OpenCode TUI commands `/tr` (aliases `/tm`, `/ar`, `arguments: true`), `/open-vs`,
+  and `/open-android`. `/tr` accepts an optional reply number counted from the end (`/tr 2` =
+  second-last assistant reply with text) and routes to reply translation (records the current
+  session id and title), inline Markdown text translation (`/tr <text>`, tagged `clipboard`), skill
+  translation, Markdown file translation (`/tr AGENTS.md`), or shows a usage error for invalid
+  arguments; starts the local dashboard lazily and opens the browser only when
+  `dashboard.clientCount === 0`. `/open-vs` and `/open-android` are local commands that open the
+  current session's project folder in VS Code or Android Studio without adding messages to the
+  chat history.
 - `lib.js`: Markdown renderer, Shiki highlighting (`github-dark-default`), rainbow brackets and
   variables, variable click highlighting, `buildHtml` single-page output, copy-icon SVG constants,
   `jsonForScript`, prose/inline-code file-reference links.
@@ -39,7 +43,10 @@ self-contained with its own `package.json`, lockfile, tests, and runtime depende
   first non-empty body line.
 - `editorOpen.js`: opens file links via detected Android Studio CLI (`android-studio`/`studio` or
   Toolbox script, args `<projectDir> --line N --column N <file>`) for the default template, or via
-  OS URI handler for custom templates; `/api/open-file` exposes this to rendered pages.
+  OS URI handler for custom templates; `/api/open-file` exposes this to rendered pages. Also
+  provides `chooseExistingDirectory`, `collectSessionDirectoryCandidates`, `findVSCodeCommand`,
+  `openFolderInVSCode`, and `openFolderInAndroidStudio` for the `/open-vs` and `/open-android`
+  commands.
 - `skill.js`: argument parsing, skill discovery/collection, Markdown chunking, protected-code
   masking/restoration, skill archive manifest/version, `buildSkillHtml` multi-page viewer,
   `writeSkillHtmlFile`.

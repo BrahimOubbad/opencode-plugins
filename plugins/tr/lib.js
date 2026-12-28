@@ -1180,24 +1180,49 @@ ${copyMarkdownScript("copy-md-btn", markdown)}
 `
 }
 
-export function extractLastAssistantMarkdown(messages) {
-  if (!Array.isArray(messages)) return ""
+function assistantMessageText(message) {
+  if (!message) return ""
+  const type = message.type ?? message.info?.role ?? message.info?.type
+  if (type !== "assistant") return ""
+  const content = message.content ?? message.parts ?? []
+  if (!Array.isArray(content)) return ""
+  return content
+    .filter((part) => part && (part.type === "text" || part.type === "output_text"))
+    .map((part) => (typeof part.text === "string" ? part.text : typeof part.content === "string" ? part.content : ""))
+    .filter((part) => part.trim().length > 0)
+    .join("\n\n")
+    .trim()
+}
+
+export function extractAssistantReplies(messages) {
+  if (!Array.isArray(messages)) return []
+  const replies = []
   for (let index = messages.length - 1; index >= 0; index--) {
-    const message = messages[index]
-    if (!message) continue
-    const type = message.type ?? message.info?.role ?? message.info?.type
-    if (type !== "assistant") continue
-    const content = message.content ?? message.parts ?? []
-    if (!Array.isArray(content)) continue
-    const text = content
-      .filter((part) => part && (part.type === "text" || part.type === "output_text"))
-      .map((part) => (typeof part.text === "string" ? part.text : typeof part.content === "string" ? part.content : ""))
-      .filter((part) => part.trim().length > 0)
-      .join("\n\n")
-      .trim()
-    if (text) return text
+    const text = assistantMessageText(messages[index])
+    if (text) replies.push(text)
   }
-  return ""
+  return replies
+}
+
+export function extractAssistantReply(messages, replyIndex = 1) {
+  const index = Number.isInteger(replyIndex) && replyIndex >= 1 ? replyIndex : 1
+  if (!Array.isArray(messages)) return { text: "", count: 0 }
+  let count = 0
+  for (let messageIndex = messages.length - 1; messageIndex >= 0; messageIndex--) {
+    const text = assistantMessageText(messages[messageIndex])
+    if (!text) continue
+    count += 1
+    if (count === index) return { text, count }
+  }
+  return { text: "", count }
+}
+
+export function extractAssistantMarkdown(messages, replyIndex = 1) {
+  return extractAssistantReply(messages, replyIndex).text
+}
+
+export function extractLastAssistantMarkdown(messages) {
+  return extractAssistantMarkdown(messages, 1)
 }
 
 export function cleanTranslatedMarkdown(text) {

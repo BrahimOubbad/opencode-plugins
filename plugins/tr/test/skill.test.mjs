@@ -40,7 +40,7 @@ function fakeTranslator() {
 }
 
 test("parses reply and skill arguments including force", () => {
-  assert.deepEqual(parseTrArguments(""), { mode: "reply", force: false })
+  assert.deepEqual(parseTrArguments(""), { mode: "reply", replyIndex: 1, force: false })
   assert.deepEqual(parseTrArguments("  @jetpack-compose-performance "), {
     mode: "skill",
     skillId: "jetpack-compose-performance",
@@ -56,7 +56,26 @@ test("parses reply and skill arguments including force", () => {
     skillId: "my-skill",
     force: true,
   })
-  assert.deepEqual(parseTrArguments("--force"), { mode: "reply", force: true })
+  assert.deepEqual(parseTrArguments("--force"), {
+    mode: "reply",
+    replyIndex: 1,
+    force: true,
+  })
+  assert.deepEqual(parseTrArguments("2"), { mode: "reply", replyIndex: 2, force: false })
+  assert.deepEqual(parseTrArguments("--force 2"), {
+    mode: "reply",
+    replyIndex: 2,
+    force: true,
+  })
+  assert.deepEqual(parseTrArguments("2 --force"), {
+    mode: "reply",
+    replyIndex: 2,
+    force: true,
+  })
+  assert.deepEqual(parseTrArguments("01"), { mode: "reply", replyIndex: 1, force: false })
+  assert.throws(() => parseTrArguments("0"), /Reply number must be 1 or greater/)
+  assert.throws(() => parseTrArguments("-1"), /Reply number must be 1 or greater/)
+  assert.throws(() => parseTrArguments("999999999999999999999999"), /Reply number is too large/)
   assert.throws(() => parseTrArguments("@foo bar"), /Usage: \/tr/)
   assert.throws(() => parseTrArguments("@../bad"), /Invalid skill name/)
 
@@ -79,6 +98,11 @@ test("parses reply and skill arguments including force", () => {
   assert.deepEqual(parseTrArguments('"quoted text"'), {
     mode: "text",
     text: '"quoted text"',
+    force: false,
+  })
+  assert.deepEqual(parseTrArguments('"2"'), {
+    mode: "text",
+    text: '"2"',
     force: false,
   })
 })
