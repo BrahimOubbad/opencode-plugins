@@ -34,7 +34,9 @@ self-contained with its own `package.json`, lockfile, tests, and runtime depende
   chat history.
 - `lib.js`: Markdown renderer, Shiki highlighting (`github-dark-default`), rainbow brackets and
   variables, variable click highlighting, `buildHtml` single-page output, copy-icon SVG constants,
-  `jsonForScript`, prose/inline-code file-reference links.
+  `jsonForScript`, prose/inline-code file-reference links, Mermaid diagram block rendering
+  (`mermaidScriptBlock` embeds `node_modules/mermaid/dist/mermaid.min.js` only when a page has a
+  `mermaid` fence; dark/strict theme with visible-node rendering and source `<details>` fallback).
 - `fileLinks.js`: project file index (`buildProjectFileIndex`, skipping `.git`/`node_modules`/build
   folders), file-reference resolution (absolute, relative, unique bare names), editor template
   normalization and `{file}`/`{relativePath}`/`{project}`/`{line}`/`{column}` substitution.
@@ -128,7 +130,9 @@ self-contained with its own `package.json`, lockfile, tests, and runtime depende
   updates and do not auto-select a translation while the prompt editor is open.
 - **Offline output:** generated pages must not load CDN/network assets. Skill archives store original
   Markdown under `sources/`; replies and Markdown files store `source.md` so the **Translation / Original**
-  toggle works offline. Older archives without saved sources fall back to the installed skill or
+  toggle works offline. Mermaid diagrams inline the local `mermaid@11.12.0` bundle only on pages with
+  a `mermaid` fenced block (never a CDN), and Mermaid source remains protected/untranslated code.
+  Older archives without saved sources fall back to the installed skill or
   disable original for replies/files.
 - **Settings:** dashboard server settings are in `state.settings`; UI changes are persisted via
   `POST /api/settings` and TUI reads `dashboard.settings` for preview behavior.

@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process"
-import { mkdir, writeFile } from "node:fs/promises"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { bundledLanguages, codeToHtml } from "shiki"
@@ -767,6 +767,80 @@ function renderTable(lines, start, options) {
   return { html, next: index }
 }
 
+function renderMermaidBlock(source) {
+  const escaped = escapeHtml(source)
+  return `<figure class="mermaid-figure"><pre class="mermaid">${escaped}</pre><details class="mermaid-source"><summary>Diagram source</summary><pre><code>${escaped}</code></pre></details></figure>`
+}
+
+export function containsMermaidBlock(markdown) {
+  let found = false
+  renderMarkdown(markdown, {
+    onMermaid: () => {
+      found = true
+    },
+  })
+  return found
+}
+
+const MERMAID_RENDER_SCRIPT = `<script>
+(() => {
+  if (!window.mermaid) return;
+  window.mermaid.initialize({
+    startOnLoad: false,
+    theme: "dark",
+    securityLevel: "strict",
+  });
+  const renderVisible = () => {
+    const nodes = Array.from(document.querySelectorAll(".mermaid")).filter(
+      (node) => !node.hasAttribute("data-processed") && !node.closest("[hidden]"),
+    );
+    if (nodes.length === 0) return;
+    window.mermaid.run({ nodes }).catch(() => {});
+  };
+  renderVisible();
+  const observed = new WeakSet();
+  const observer = new MutationObserver(renderVisible);
+  const observeHiddenPages = () => {
+    for (const page of document.querySelectorAll(".skill-page")) {
+      if (observed.has(page)) continue;
+      observed.add(page);
+      observer.observe(page, { attributes: true, attributeFilter: ["hidden"] });
+    }
+  };
+  observeHiddenPages();
+  document.addEventListener("click", () => {
+    setTimeout(() => {
+      observeHiddenPages();
+      renderVisible();
+    }, 0);
+  });
+  window.addEventListener("hashchange", () => {
+    setTimeout(() => {
+      observeHiddenPages();
+      renderVisible();
+    }, 0);
+  });
+})()
+</script>`
+
+let mermaidScriptPromise = null
+
+async function readMermaidScript() {
+  if (!mermaidScriptPromise) {
+    mermaidScriptPromise = readFile(
+      new URL("./node_modules/mermaid/dist/mermaid.min.js", import.meta.url),
+      "utf8",
+    ).catch(() => "")
+  }
+  return mermaidScriptPromise
+}
+
+export async function mermaidScriptBlock() {
+  const script = await readMermaidScript()
+  if (!script) return ""
+  return `<script>${script}</script>\n${MERMAID_RENDER_SCRIPT}`
+}
+
 export function renderMarkdown(markdown, options = {}) {
   const lines = String(markdown ?? "")
     .replace(/\r\n?/g, "\n")
@@ -800,6 +874,11 @@ export function renderMarkdown(markdown, options = {}) {
         index++
       }
       const className = language ? ` class="language-${escapeHtml(language)}"` : ""
+      if (language === "mermaid") {
+        blocks.push(renderMermaidBlock(code.join("\n")))
+        if (typeof options.onMermaid === "function") options.onMermaid()
+        continue
+      }
       blocks.push(`<pre><code${className}>${escapeHtml(code.join("\n"))}</code></pre>`)
       continue
     }
@@ -919,6 +998,29 @@ a:hover { text-decoration: underline; }
 .file-link { color: var(--accent); text-decoration: underline; text-decoration-color: rgba(108, 182, 255, 0.52); text-underline-offset: 2px; }
 .file-link:hover { text-decoration-color: currentColor; }
 .file-link code { color: inherit; background: rgba(108, 182, 255, 0.16); }
+.mermaid-figure {
+  margin: 1.25em 0;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--code-bg);
+  direction: ltr;
+  text-align: center;
+}
+.mermaid-figure .mermaid {
+  margin: 0;
+  padding: 4px;
+  border: 0;
+  background: transparent;
+  text-align: center;
+  white-space: pre-wrap;
+  overflow-x: auto;
+  line-height: 1.5;
+}
+.mermaid-figure .mermaid svg { max-width: 100%; height: auto; display: inline-block; }
+.mermaid-source { margin-top: 10px; text-align: left; direction: ltr; color: var(--muted); font-size: 12px; }
+.mermaid-source summary { cursor: pointer; color: var(--muted); font-family: ui-sans-serif, system-ui, sans-serif; }
+.mermaid-source pre { margin: 8px 0 0; text-align: left; }
 strong { color: #f0f6fc; font-weight: 700; }
 del { color: var(--muted); }
 code {
@@ -1155,7 +1257,15 @@ export async function buildHtml(markdown, options = {}) {
           editorLinkTemplate: options.editorLinkTemplate,
           index: fileIndex,
         })
-  const content = await renderMarkdownDocument(markdown, { ...options, fileLinker })
+  let hasMermaid = false
+  const content = await renderMarkdownDocument(markdown, {
+    ...options,
+    fileLinker,
+    onMermaid: () => {
+      hasMermaid = true
+    },
+  })
+  const mermaidScript = hasMermaid ? await mermaidScriptBlock() : ""
   return `<!doctype html>
 <html lang="${lang}" dir="${dir}">
 <head>
@@ -1174,6 +1284,7 @@ ${content}
 </main>
 ${VARIABLE_HIGHLIGHT_SCRIPT}
 ${FILE_LINK_SCRIPT}
+${mermaidScript}
 ${copyMarkdownScript("copy-md-btn", markdown)}
 </body>
 </html>

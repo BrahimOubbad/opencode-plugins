@@ -464,6 +464,27 @@ test("builds a multipage skill viewer with folder navigation and rewritten links
   assert.equal(await readFile(written, "utf8"), html)
 })
 
+test("renders mermaid diagrams in skill viewer only when needed", async () => {
+  const withDiagram = await buildSkillHtml({
+    skillId: "mermaid-skill",
+    files: [
+      {
+        path: "SKILL.md",
+        markdown: "# Skill\n\n> ```mermaid\n> graph LR\n>   A --> B\n> ```\n",
+      },
+    ],
+  })
+  assert.match(withDiagram, /<figure class="mermaid-figure">/)
+  assert.match(withDiagram, /<pre class="mermaid">graph LR\n  A --&gt; B<\/pre>/)
+  assert.match(withDiagram, /mermaid\.initialize\(/)
+
+  const plain = await buildSkillHtml({
+    skillId: "plain-skill",
+    files: [{ path: "SKILL.md", markdown: "# Plain skill\n" }],
+  })
+  assert.ok(!plain.includes("mermaid.initialize"))
+})
+
 test("linkifies project files inside skill pages with the configured IDE template", async (t) => {
   const root = await createTempDir(t)
   const skillRoot = join(root, "skills")

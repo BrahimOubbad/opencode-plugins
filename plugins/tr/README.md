@@ -24,6 +24,7 @@ page with syntax-highlighted code.
 - Translated replies and skills are archived locally and reused on later runs without calling the translation model again.
 - `/tr --force` re-translates the last reply; `/tr @skill-name --force` re-translates every skill file and replaces the archived translation.
 - Preserves Markdown structure while keeping code blocks unchanged; long files are translated in safe chunks that never split fenced code blocks.
+- Fenced `mermaid` code blocks render as Mermaid diagram previews in all reader pages (replies, clipboard, files, skills, originals, and previews), with a collapsible **Diagram source** fallback and the Mermaid library bundled locally for offline use.
 - Code blocks, inline code, and code comments are masked before translation and restored exactly so they are never translated.
 - Code highlighting with [Shiki](https://shiki.style/) using the `github-dark-default` theme, including full Kotlin support.
 - Rainbow brackets colored by nesting depth, with matching open/close brackets sharing a color.
@@ -37,6 +38,7 @@ page with syntax-highlighted code.
 - OpenCode 2.x with local plugin support
 - Node.js 20+ and npm
 - Access to the configured translation model in OpenCode: provider `opencode-go`, model `deepseek-v4.1-flash`
+- Plugin dependencies include `shiki@4.8.2` and `mermaid@11.12.0` (installed via `npm install`; no CDN is used at runtime)
 
 If you use a different model, edit `TRANSLATION_MODEL` in `lib.js`.
 

@@ -9,6 +9,7 @@ import {
   escapeHtml,
   FILE_LINK_SCRIPT,
   MENU_ICON_SVG,
+  mermaidScriptBlock,
   PAGE_STYLE,
   renderMarkdownDocument,
   TRANSLATION_MODEL,
@@ -1129,12 +1130,18 @@ export async function buildSkillHtml({ skillId, files, projectDirectory, editorL
   })
 
   const renderedPages = []
+  let hasMermaid = false
   for (const file of orderedFiles) {
     const dir = file.dir === "ltr" ? "ltr" : "rtl"
+    let pageHasMermaid = false
     const content = await renderMarkdownDocument(file.markdown, {
       resolveLink: (url) => resolveSkillMarkdownLink(url, file.path, knownPaths),
       fileLinker,
+      onMermaid: () => {
+        pageHasMermaid = true
+      },
     })
+    if (pageHasMermaid) hasMermaid = true
     renderedPages.push({
       path: file.path,
       html: content,
@@ -1155,6 +1162,7 @@ export async function buildSkillHtml({ skillId, files, projectDirectory, editorL
     .join("\n")
 
   const pageMarkdowns = Object.fromEntries(orderedFiles.map((file) => [file.path, file.markdown]))
+  const mermaidScript = hasMermaid ? await mermaidScriptBlock() : ""
   return `<!doctype html>
 <html lang="ar" dir="rtl">
 <head>
@@ -1187,6 +1195,7 @@ ${pagesHtml}
 </div>
 ${VARIABLE_HIGHLIGHT_SCRIPT}
 ${FILE_LINK_SCRIPT}
+${mermaidScript}
 ${buildNavigationScript(skillId, defaultPage, pageMarkdowns)}
 </body>
 </html>
