@@ -192,7 +192,7 @@ export async function translateMarkdownFileWithCache(options = {}) {
         }
       }
     }
-    onProgress({ phase: "translating", source })
+    onProgress({ phase: "translating", source, sourcePath: resolved.path })
     translatedMarkdown = await translateProtectedMarkdown(source, translateChunk, {
       label: resolved.name,
       retryDelayMs,

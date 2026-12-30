@@ -224,7 +224,7 @@ export default {
                 const previewEnabled = dashboard.settings.previewBeforeTranslate !== false
                 showDashboard(dashboard)
                 let jobStarted = false
-                const startJob = (source) => {
+                const startJob = (source, sourcePath) => {
                   if (jobStarted) return
                   jobStarted = true
                   dashboard.begin({
@@ -234,7 +234,7 @@ export default {
                     message: "Translating file…",
                     original:
                       typeof source === "string" && source
-                        ? { markdown: source, projectDirectory }
+                        ? { markdown: source, projectDirectory, sourcePath }
                         : undefined,
                   })
                 }
@@ -255,6 +255,7 @@ export default {
                           subtitle: `${preview.filePath} · ${preview.lines} lines · ${preview.chars} chars`,
                           source: preview.source,
                           projectDirectory,
+                          sourcePath: preview.filePath,
                         })
                         setStatus(`/tr ${preview.fileName}`)
                         return confirmed
@@ -264,7 +265,7 @@ export default {
                     if (progress.phase === "cached") {
                       setStatus("/tr cached")
                     } else {
-                      startJob(progress.source)
+                      startJob(progress.source, progress.sourcePath)
                       setStatus(`/tr ${label}`)
                       dashboard.update({ message: "Translating file…", progress: null })
                     }
@@ -328,6 +329,7 @@ export default {
                           title: `/tr @${skillId}`,
                           subtitle: `${preview.pendingCount} files to translate · ${preview.reusedCount} cached files`,
                           projectDirectory,
+                          sourceDirectory: preview.skillDir,
                           files: preview.files.map((file) => ({
                             path: file.path,
                             text: file.text,
@@ -367,6 +369,7 @@ export default {
                   files: result.pages,
                   projectDirectory,
                   editorLinkTemplate: dashboard.settings.editorLinkTemplate,
+                  sourceDirectory: result.skillDir,
                 })
                 await writeSkillHtmlFile(html, { skillId })
                 dashboard.finish({

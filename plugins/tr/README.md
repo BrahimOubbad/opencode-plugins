@@ -25,12 +25,13 @@ page with syntax-highlighted code.
 - `/tr --force` re-translates the last reply; `/tr @skill-name --force` re-translates every skill file and replaces the archived translation.
 - Preserves Markdown structure while keeping code blocks unchanged; long files are translated in safe chunks that never split fenced code blocks.
 - Fenced `mermaid` code blocks render as Mermaid diagram previews in all reader pages (replies, clipboard, files, skills, originals, and previews), with a collapsible **Diagram source** fallback and the Mermaid library bundled locally for offline use.
+- Markdown previews render images across replies, clipboard, files, skills, prompts, previews, and both translation/original pages: standard `![alt](url)` syntax, Freedium-style `<picture>`/`<source>`/`<img>` HTML blocks, safe inline `<img>` tags, and base64 `data:image/...` sources. Freedium `/img/medium/<size>/<id>` paths resolve to `https://miro.medium.com/v2/resize:fit:<size>/<id>`, other root-relative/relative image URLs resolve against the frontmatter `freedium_url`/`source_url` URL when present, and HTML image attributes are sanitized (scripts, event handlers, styles, and arbitrary tags are dropped). Relative image paths in local Markdown files and skill pages resolve from the Markdown file's directory within the source/project root and are inlined as base64 data URLs (up to 5 MB per image). Remote images load lazily from their image URLs.
 - Code blocks, inline code, and code comments are masked before translation and restored exactly so they are never translated.
 - Code highlighting with [Shiki](https://shiki.style/) using the `github-dark-default` theme, including full Kotlin support.
 - Rainbow brackets colored by nesting depth, with matching open/close brackets sharing a color.
 - Rainbow variables colored consistently within each code block.
 - Click a variable to highlight all of its occurrences in the code block; the declaration gets a distinct background highlight.
-- Opens the generated HTML file in the default browser. The pages are fully offline and need no network access.
+- Opens the generated HTML file in the default browser. Page scripts and styles are bundled locally with no CDN, so the reader UI works offline; images referenced by Markdown content still load from their image URLs.
 - Works on Linux, macOS, and Windows.
 
 ## Requirements

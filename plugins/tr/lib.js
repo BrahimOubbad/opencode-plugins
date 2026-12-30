@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process"
-import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { extname, isAbsolute, join, relative, resolve } from "node:path"
 import { bundledLanguages, codeToHtml } from "shiki"
 import { buildProjectFileIndex, createFileLinker } from "./fileLinks.js"
 
@@ -419,7 +419,8 @@ export async function highlightCodeBlocks(html) {
 }
 
 export async function renderMarkdownDocument(markdown, options = {}) {
-  return highlightCodeBlocks(renderMarkdown(markdown, options))
+  const imageOptions = await prepareImageOptions(markdown, options)
+  return highlightCodeBlocks(renderMarkdown(markdown, imageOptions))
 }
 
 function safeUrl(raw) {
@@ -427,6 +428,450 @@ function safeUrl(raw) {
   if (!url) return null
   if (/^(?:javascript|vbscript|data):/i.test(url)) return null
   return url
+}
+
+const SAFE_IMAGE_DATA_URL =
+  /^data:image\/(?:png|jpe?g|gif|webp|avif|bmp|x-icon|svg\+xml);base64,[a-z0-9+/=\s]+$/i
+const LOCAL_IMAGE_TYPES = new Map([
+  [".png", "image/png"],
+  [".jpg", "image/jpeg"],
+  [".jpeg", "image/jpeg"],
+  [".gif", "image/gif"],
+  [".webp", "image/webp"],
+  [".avif", "image/avif"],
+  [".bmp", "image/bmp"],
+  [".ico", "image/x-icon"],
+  [".svg", "image/svg+xml"],
+])
+const MAX_LOCAL_IMAGE_BYTES = 5 * 1024 * 1024
+const MEDIUM_IMAGE_PATH = /^\/img\/medium\/(\d+)\/(.+)$/
+
+function decodeAttributeEntities(value) {
+  return String(value ?? "").replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, entity) => {
+    const lower = entity.toLowerCase()
+    if (lower === "lt") return "<"
+    if (lower === "gt") return ">"
+    if (lower === "quot") return '"'
+    if (lower === "apos" || lower === "#39") return "'"
+    if (lower === "amp") return "&"
+    if (lower.startsWith("#x")) {
+      const code = Number.parseInt(lower.slice(2), 16)
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match
+    }
+    if (lower.startsWith("#")) {
+      const code = Number.parseInt(lower.slice(1), 10)
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match
+    }
+    return match
+  })
+}
+
+function frontmatterImageBaseUrl(markdown) {
+  const match = String(markdown ?? "").match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)
+  if (!match) return undefined
+  const fields = new Map()
+  for (const line of match[1].split(/\r?\n/)) {
+    const field = line.match(/^([A-Za-z0-9_-]+)\s*:\s*(.*)$/)
+    if (field) fields.set(field[1].toLowerCase(), field[2].trim())
+  }
+  for (const key of ["freedium_url", "source_url"]) {
+    let value = fields.get(key)
+    if (!value) continue
+    value = value.replace(/^['"]|['"]$/g, "")
+    try {
+      const parsed = new URL(value)
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") return parsed.href
+    } catch {
+      // Ignore malformed frontmatter URLs.
+    }
+  }
+  return undefined
+}
+
+function resolveImageUrl(raw, options = {}) {
+  const url = String(raw ?? "").trim().replace(/^<|>$/g, "")
+  if (!url) return null
+  if (/^data:/i.test(url)) return SAFE_IMAGE_DATA_URL.test(url) ? url.replace(/\s+/g, "") : null
+  if (/^(?:javascript|vbscript|file):/i.test(url)) return null
+  if (/^(?:https?:)?\/\//i.test(url)) return url.startsWith("//") ? `https:${url}` : url
+  if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return null
+  const medium = url.match(MEDIUM_IMAGE_PATH)
+  if (medium) return `https://miro.medium.com/v2/resize:fit:${medium[1]}/${medium[2]}`
+  if (typeof options.resolveImage === "function") {
+    const resolved = options.resolveImage(url)
+    if (resolved === false || resolved === null) return null
+    if (typeof resolved === "string" && resolved !== url) {
+      return resolveImageUrl(resolved, { ...options, resolveImage: undefined })
+    }
+  }
+  if (url.startsWith("/") && options.imageBaseUrl) {
+    try {
+      return new URL(url, options.imageBaseUrl).href
+    } catch {
+      return url
+    }
+  }
+  if (!url.startsWith("/") && options.imageBaseUrl) {
+    try {
+      return new URL(url, options.imageBaseUrl).href
+    } catch {
+      return url
+    }
+  }
+  return url
+}
+
+function parseSrcsetCandidates(value) {
+  const input = String(value ?? "").trim()
+  const candidates = []
+  let index = 0
+  while (index < input.length) {
+    while (index < input.length && /[\s,]/.test(input[index])) index++
+    if (index >= input.length) break
+    const start = index
+    while (index < input.length && !/\s/.test(input[index])) index++
+    let url = input.slice(start, index)
+    let descriptor = ""
+    if (url.endsWith(",")) {
+      url = url.replace(/,+$/, "")
+    } else {
+      while (index < input.length && /\s/.test(input[index])) index++
+      const descriptorStart = index
+      while (index < input.length && input[index] !== ",") index++
+      descriptor = input.slice(descriptorStart, index).trim()
+      if (input[index] === ",") index++
+    }
+    if (url) candidates.push({ url, descriptor })
+  }
+  return candidates
+}
+
+function resolveSrcset(value, options) {
+  const candidates = parseSrcsetCandidates(value)
+  if (candidates.length === 0) return null
+  const resolved = []
+  for (const candidate of candidates) {
+    const url = resolveImageUrl(candidate.url, options)
+    if (!url) return null
+    if (candidate.descriptor && !/^\d+(?:\.\d+)?[wx]$/i.test(candidate.descriptor)) return null
+    resolved.push(candidate.descriptor ? `${url} ${candidate.descriptor}` : url)
+  }
+  return resolved.join(", ")
+}
+
+function scanHtmlTokens(html) {
+  const tokens = []
+  const source = String(html ?? "")
+  let index = 0
+  while (index < source.length) {
+    const lt = source.indexOf("<", index)
+    if (lt < 0) {
+      tokens.push({ type: "text", value: source.slice(index) })
+      break
+    }
+    if (lt > index) tokens.push({ type: "text", value: source.slice(index, lt) })
+    if (source.startsWith("<!--", lt)) {
+      const end = source.indexOf("-->", lt + 4)
+      if (end < 0) return null
+      index = end + 3
+      continue
+    }
+    let cursor = lt + 1
+    let quote = ""
+    while (cursor < source.length) {
+      const character = source[cursor]
+      if (quote) {
+        if (character === quote) quote = ""
+      } else if (character === '"' || character === "'") {
+        quote = character
+      } else if (character === ">") {
+        break
+      }
+      cursor++
+    }
+    if (cursor >= source.length) return null
+    tokens.push({ type: "tag", value: source.slice(lt, cursor + 1) })
+    index = cursor + 1
+  }
+  return tokens
+}
+
+function parseHtmlTag(rawTag) {
+  const inner = String(rawTag ?? "").trim().replace(/^<|>$/g, "").trim()
+  if (!inner) return null
+  const closing = inner.startsWith("/")
+  const body = (closing ? inner.slice(1) : inner).trim()
+  const selfClosing = !closing && /\/\s*>$/.test(String(rawTag ?? "").trim())
+  const nameMatch = body.match(/^([a-zA-Z][a-zA-Z0-9:-]*)/)
+  if (!nameMatch) return null
+  const name = nameMatch[1].toLowerCase()
+  const attrSource = body.slice(nameMatch[0].length)
+  const attrs = {}
+  const attrPattern = /([^\s"'=<>`/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g
+  for (const match of attrSource.matchAll(attrPattern)) {
+    const attrName = match[1].toLowerCase()
+    if (attrName in attrs) return null
+    attrs[attrName] = decodeAttributeEntities(match[2] ?? match[3] ?? match[4] ?? "")
+  }
+  return { name, closing, selfClosing, attrs }
+}
+
+function sanitizeImageMarkup(rawHtml, options = {}) {
+  const tokens = scanHtmlTokens(rawHtml)
+  if (!tokens || tokens.length === 0) return null
+  const output = []
+  const stack = []
+  let imageCount = 0
+  for (const token of tokens) {
+    if (token.type === "text") {
+      if (!token.value.trim()) continue
+      if (stack[stack.length - 1] === "figcaption") {
+        output.push(escapeHtml(token.value))
+        continue
+      }
+      return null
+    }
+    const tag = parseHtmlTag(token.value)
+    if (!tag) return null
+    const { name, closing, selfClosing, attrs } = tag
+    if (!["picture", "source", "img", "figure", "figcaption", "br"].includes(name)) return null
+    if (closing) {
+      if (name === "img" || name === "source" || name === "br") return null
+      if (stack[stack.length - 1] !== name) return null
+      stack.pop()
+      output.push(`</${name}>`)
+      continue
+    }
+    if (name === "img") {
+      const src = attrs.src !== undefined ? resolveImageUrl(attrs.src, options) : null
+      const srcset = attrs.srcset !== undefined ? resolveSrcset(attrs.srcset, options) : null
+      if ((attrs.src !== undefined && !src) || (attrs.srcset !== undefined && !srcset)) return null
+      if (!src && !srcset) return null
+      const parts = ["<img"]
+      if (src) parts.push(` src="${escapeHtml(src)}"`)
+      if (srcset) parts.push(` srcset="${escapeHtml(srcset)}"`)
+      parts.push(` alt="${escapeHtml(attrs.alt ?? "")}"`)
+      if (attrs.title) parts.push(` title="${escapeHtml(attrs.title)}"`)
+      for (const dimension of ["width", "height"]) {
+        const value = attrs[dimension]?.trim()
+        if (value && /^\d{1,6}$/.test(value)) parts.push(` ${dimension}="${value}"`)
+      }
+      const loading = /^eager$/i.test(attrs.loading ?? "") ? "eager" : "lazy"
+      parts.push(` loading="${loading}" decoding="async">`)
+      output.push(parts.join(""))
+      imageCount++
+      continue
+    }
+    if (name === "source") {
+      if (!stack.includes("picture")) return null
+      const srcset = attrs.srcset !== undefined ? resolveSrcset(attrs.srcset, options) : null
+      if (!srcset) return null
+      const parts = ["<source"]
+      if (attrs.media) parts.push(` media="${escapeHtml(attrs.media)}"`)
+      if (attrs.type && /^image\/[a-z0-9.+-]+$/i.test(attrs.type)) {
+        parts.push(` type="${escapeHtml(attrs.type)}"`)
+      }
+      if (attrs.sizes) parts.push(` sizes="${escapeHtml(attrs.sizes)}"`)
+      parts.push(` srcset="${escapeHtml(srcset)}">`)
+      output.push(parts.join(""))
+      continue
+    }
+    if (name === "picture" || name === "figure" || name === "figcaption") {
+      if (selfClosing) return null
+      if (name === "picture" && stack.includes("picture")) return null
+      if (name === "figure" && stack.length > 0) return null
+      if (name === "figcaption" && stack[stack.length - 1] !== "figure") return null
+      stack.push(name)
+      output.push(`<${name}>`)
+      continue
+    }
+    if (name === "br") {
+      output.push("<br>")
+    }
+  }
+  if (stack.length > 0 || imageCount === 0) return null
+  return output.join("")
+}
+
+function isHtmlImageBlockStart(line) {
+  return /^\s*<(?:picture|figure|img)\b/i.test(line)
+}
+
+function isStandaloneHtmlImageBlockStart(line) {
+  return (
+    /^\s*<(?:picture|figure)\b/i.test(line) ||
+    /^\s*<img\b(?:[^>"']|"[^"]*"|'[^']*')*\/?>\s*$/i.test(line)
+  )
+}
+
+function collectHtmlImageBlock(lines, start, options) {
+  const first = lines[start].trim()
+  const rootMatch = first.match(/^<([a-zA-Z][a-zA-Z0-9:-]*)\b/)
+  if (!rootMatch) return null
+  const root = rootMatch[1].toLowerCase()
+  if (!["picture", "figure", "img"].includes(root)) return null
+
+  if (root === "img") {
+    const collected = []
+    for (let index = start; index < lines.length && collected.length < 12; index++) {
+      collected.push(lines[index])
+      const raw = collected.join("\n").trim()
+      const tokens = scanHtmlTokens(raw)
+      if (!tokens || !tokens.some((token) => token.type === "tag")) continue
+      const lastTag = [...tokens].reverse().find((token) => token.type === "tag")
+      if (!lastTag || !/>\s*$/.test(raw)) continue
+      const sanitized = sanitizeImageMarkup(raw, options)
+      if (!sanitized) return null
+      return { html: `<figure class="markdown-image">${sanitized}</figure>`, next: index + 1 }
+    }
+    return null
+  }
+
+  const collected = []
+  const closePattern = new RegExp(`</${root}\\s*>`, "i")
+  let foundClose = false
+  for (let index = start; index < lines.length && collected.length < 300; index++) {
+    collected.push(lines[index])
+    if (closePattern.test(lines[index])) {
+      foundClose = true
+      break
+    }
+  }
+  if (!foundClose) return null
+  const raw = collected.join("\n")
+  const sanitized = sanitizeImageMarkup(raw, options)
+  if (!sanitized) return null
+  if (root === "figure") {
+    return {
+      html: sanitized.replace(/^<figure>/, '<figure class="markdown-image">'),
+      next: start + collected.length,
+    }
+  }
+  return {
+    html: `<figure class="markdown-image">${sanitized}</figure>`,
+    next: start + collected.length,
+  }
+}
+
+function normalizeImageUrlKey(raw) {
+  return String(raw ?? "").trim().replace(/^<|>$/g, "")
+}
+
+function localImageRelativePath(rawUrl) {
+  const normalized = normalizeImageUrlKey(rawUrl)
+  if (!normalized) return null
+  if (/^[a-z][a-z0-9+.-]*:/i.test(normalized)) return null
+  if (normalized.startsWith("/") || normalized.startsWith("\\")) return null
+  const pathPart = normalized.split(/[?#]/)[0]
+  if (!pathPart) return null
+  let decoded
+  try {
+    decoded = decodeURIComponent(pathPart)
+  } catch {
+    return null
+  }
+  if (!decoded || decoded.includes("\0")) return null
+  return decoded
+}
+
+function stripProtectedMarkdownForImageScan(markdown) {
+  const lines = String(markdown ?? "")
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+  const kept = []
+  let fence = null
+  for (const line of lines) {
+    if (fence) {
+      const close = line.match(/^\s{0,3}(`{3,}|~{3,})\s*$/)
+      if (close && close[1][0] === fence.character && close[1].length >= fence.length) {
+        fence = null
+      }
+      continue
+    }
+    const opening = line.match(/^\s{0,3}(`{3,}|~{3,})/)
+    if (opening) {
+      fence = { character: opening[1][0], length: opening[1].length }
+      continue
+    }
+    kept.push(line)
+  }
+  return kept.join("\n").replace(/`[^`\n]*`/g, " ")
+}
+
+function collectLocalImageUrls(markdown) {
+  const source = stripProtectedMarkdownForImageScan(markdown)
+  const urls = new Set()
+  for (const match of source.matchAll(/!\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)) {
+    urls.add(normalizeImageUrlKey(match[1]))
+  }
+  for (const match of source.matchAll(/<(?:img|source)\b(?:[^>"']|"[^"]*"|'[^']*')*\/?>/gi)) {
+    const tag = parseHtmlTag(match[0])
+    if (!tag || tag.closing) continue
+    if (tag.attrs.src) urls.add(normalizeImageUrlKey(tag.attrs.src))
+    if (tag.attrs.srcset) {
+      for (const candidate of parseSrcsetCandidates(tag.attrs.srcset)) {
+        urls.add(normalizeImageUrlKey(candidate.url))
+      }
+    }
+  }
+  return [...urls].filter(Boolean)
+}
+
+function isPathInsideDirectory(root, target) {
+  const relativePath = relative(root, target)
+  return relativePath === "" || (!relativePath.startsWith("..") && !isAbsolute(relativePath))
+}
+
+async function prepareImageOptions(markdown, options = {}) {
+  const sourceDirectory =
+    typeof options.sourceDirectory === "string" ? options.sourceDirectory.trim() : ""
+  if (!sourceDirectory) return options
+  const baseDirectory = resolve(sourceDirectory)
+  const assetRoot = resolve(
+    typeof options.assetRoot === "string" && options.assetRoot.trim()
+      ? options.assetRoot.trim()
+      : baseDirectory,
+  )
+  const urls = collectLocalImageUrls(markdown)
+  if (urls.length === 0) return options
+
+  let assetRootReal = assetRoot
+  try {
+    assetRootReal = await realpath(assetRoot)
+  } catch {
+    // The directory may not exist yet; lexical containment still applies.
+  }
+
+  const imageMap = new Map()
+  for (const url of urls) {
+    if (imageMap.has(url)) continue
+    const relativePath = localImageRelativePath(url)
+    if (!relativePath) continue
+    const candidate = resolve(baseDirectory, relativePath)
+    if (!isPathInsideDirectory(assetRoot, candidate)) continue
+    try {
+      const real = await realpath(candidate)
+      if (!isPathInsideDirectory(assetRootReal, real)) continue
+      const mime = LOCAL_IMAGE_TYPES.get(extname(real).toLowerCase())
+      if (!mime) continue
+      const info = await stat(real)
+      if (!info.isFile() || info.size > MAX_LOCAL_IMAGE_BYTES) continue
+      const bytes = await readFile(real)
+      imageMap.set(url, `data:${mime};base64,${bytes.toString("base64")}`)
+    } catch {
+      // Missing or unreadable image files fall back to the original URL.
+    }
+  }
+  if (imageMap.size === 0) return options
+  const existingResolver = typeof options.resolveImage === "function" ? options.resolveImage : null
+  return {
+    ...options,
+    resolveImage: (url) => {
+      const local = imageMap.get(normalizeImageUrlKey(url))
+      if (local) return local
+      return existingResolver ? existingResolver(url) : undefined
+    },
+  }
 }
 
 const FILE_REFERENCE_PATTERN =
@@ -501,10 +946,23 @@ export function renderInline(input, options = {}) {
     return put(`<code>${content}</code>`)
   })
 
-  text = text.replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/g, (_, alt, url) => {
-    const safe = safeUrl(url)
-    if (!safe) return put(escapeHtml(alt))
-    return put(`<img src="${escapeHtml(safe)}" alt="${escapeHtml(alt)}" loading="lazy">`)
+  text = text.replace(/<picture\b[\s\S]*?<\/picture>/gi, (match) => {
+    const sanitized = sanitizeImageMarkup(match, options)
+    return put(sanitized ?? escapeHtml(match))
+  })
+
+  text = text.replace(/<img\b(?:[^>"']|"[^"]*"|'[^']*')*\/?>/gi, (match) => {
+    const sanitized = sanitizeImageMarkup(match, options)
+    return put(sanitized ?? escapeHtml(match))
+  })
+
+  text = text.replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/g, (_, alt, url, title) => {
+    const resolved = resolveImageUrl(url, options)
+    if (!resolved) return put(escapeHtml(alt))
+    const titleAttr = title ? ` title="${escapeHtml(title)}"` : ""
+    return put(
+      `<img src="${escapeHtml(resolved)}" alt="${escapeHtml(alt)}"${titleAttr} loading="lazy" decoding="async">`,
+    )
   })
 
   text = text.replace(/\[([^\]]+)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/g, (_, label, url, title) => {
@@ -545,7 +1003,14 @@ export function renderInline(input, options = {}) {
 
   let result = text
   for (let guard = 0; guard < 5 && result.includes("\uE000"); guard++) {
-    result = result.replace(/\uE000(\d+)\uE001/g, (_, index) => stash[Number(index)] ?? "")
+    let replaced = false
+    result = result.replace(/\uE000(\d+)\uE001/g, (match, index) => {
+      const value = stash[Number(index)]
+      if (value === undefined) return match
+      replaced = true
+      return value
+    })
+    if (!replaced) break
   }
   return result
 }
@@ -624,6 +1089,7 @@ function isBlockStart(lines, index) {
     isHeading(line) ||
     isHr(line) ||
     isBlockquote(line) ||
+    isStandaloneHtmlImageBlockStart(line) ||
     isListItem(line) ||
     isTableStart(lines, index)
   )
@@ -842,6 +1308,10 @@ export async function mermaidScriptBlock() {
 }
 
 export function renderMarkdown(markdown, options = {}) {
+  const resolvedOptions =
+    options.imageBaseUrl !== undefined
+      ? options
+      : { ...options, imageBaseUrl: frontmatterImageBaseUrl(markdown) }
   const lines = String(markdown ?? "")
     .replace(/\r\n?/g, "\n")
     .split("\n")
@@ -876,18 +1346,27 @@ export function renderMarkdown(markdown, options = {}) {
       const className = language ? ` class="language-${escapeHtml(language)}"` : ""
       if (language === "mermaid") {
         blocks.push(renderMermaidBlock(code.join("\n")))
-        if (typeof options.onMermaid === "function") options.onMermaid()
+        if (typeof resolvedOptions.onMermaid === "function") resolvedOptions.onMermaid()
         continue
       }
       blocks.push(`<pre><code${className}>${escapeHtml(code.join("\n"))}</code></pre>`)
       continue
     }
 
+    if (isHtmlImageBlockStart(line)) {
+      const imageBlock = collectHtmlImageBlock(lines, index, resolvedOptions)
+      if (imageBlock) {
+        blocks.push(imageBlock.html)
+        index = imageBlock.next
+        continue
+      }
+    }
+
     if (isHeading(line)) {
       const match = line.match(/^\s{0,3}(#{1,6})(?:\s+|$)(.*)$/)
       const level = match[1].length
       const content = match[2].replace(/\s+#+\s*$/, "").trim()
-      blocks.push(`<h${level}>${renderInline(content, options)}</h${level}>`)
+      blocks.push(`<h${level}>${renderInline(content, resolvedOptions)}</h${level}>`)
       index++
       continue
     }
@@ -914,12 +1393,12 @@ export function renderMarkdown(markdown, options = {}) {
         }
         break
       }
-      blocks.push(`<blockquote>${renderMarkdown(inner.join("\n"), options)}</blockquote>`)
+      blocks.push(`<blockquote>${renderMarkdown(inner.join("\n"), resolvedOptions)}</blockquote>`)
       continue
     }
 
     if (isTableStart(lines, index)) {
-      const table = renderTable(lines, index, options)
+      const table = renderTable(lines, index, resolvedOptions)
       blocks.push(table.html)
       index = table.next
       continue
@@ -927,7 +1406,7 @@ export function renderMarkdown(markdown, options = {}) {
 
     if (isListItem(line)) {
       const indent = leadingSpaces(line.match(/^(\s*)/)[1])
-      const list = parseList(lines, index, indent, options)
+      const list = parseList(lines, index, indent, resolvedOptions)
       blocks.push(list.html)
       index = list.next
       continue
@@ -947,7 +1426,7 @@ export function renderMarkdown(markdown, options = {}) {
         const hardBreak = / {2,}$/.test(part) || /\\$/.test(part)
         let content = part.trim()
         if (content.endsWith("\\")) content = content.slice(0, -1).trimEnd()
-        return renderInline(content, options) + (hardBreak && lineIndex < paragraph.length - 1 ? "<br>" : "")
+        return renderInline(content, resolvedOptions) + (hardBreak && lineIndex < paragraph.length - 1 ? "<br>" : "")
       })
       .join("\n")
     blocks.push(`<p>${rendered}</p>`)
@@ -1099,6 +1578,20 @@ th { background: var(--panel); color: #f0f6fc; font-weight: 700; }
 tr:nth-child(even) td { background: rgba(255, 255, 255, 0.018); }
 hr { border: 0; border-top: 1px solid var(--border); margin: 2em 0; }
 img { max-width: 100%; height: auto; border-radius: 8px; }
+.markdown-image {
+  margin: 1.35em 0;
+  text-align: center;
+}
+.markdown-image picture { display: block; }
+.markdown-image img {
+  display: block;
+  margin: 0 auto;
+}
+.markdown-image figcaption {
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 0.9em;
+}
 ::selection { background: #264f78; }
 .copy-md-btn {
   position: fixed;

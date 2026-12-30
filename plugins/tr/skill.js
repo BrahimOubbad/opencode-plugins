@@ -641,6 +641,7 @@ export async function translateSkillDocumentation(options = {}) {
     const confirmed = await options.confirmPreview({
       kind: "skill",
       skillId,
+      skillDir: skill.skillDir,
       files: pendingFiles.map((plan) => ({
         path: plan.file.path,
         text: plan.translationSource,
@@ -1111,8 +1112,16 @@ function buildNavigationScript(skillId, defaultPage, pageMarkdowns) {
 </script>`
 }
 
-export async function buildSkillHtml({ skillId, files, projectDirectory, editorLinkTemplate } = {}) {
+export async function buildSkillHtml({
+  skillId,
+  files,
+  projectDirectory,
+  editorLinkTemplate,
+  sourceDirectory,
+} = {}) {
   if (!Array.isArray(files) || files.length === 0) throw new Error("No translated skill pages to render")
+  const skillSourceRoot =
+    typeof sourceDirectory === "string" && sourceDirectory.trim() ? resolve(sourceDirectory) : null
   const orderedFiles = [...files].sort((left, right) => {
     if (left.path === "SKILL.md") return -1
     if (right.path === "SKILL.md") return 1
@@ -1137,6 +1146,12 @@ export async function buildSkillHtml({ skillId, files, projectDirectory, editorL
     const content = await renderMarkdownDocument(file.markdown, {
       resolveLink: (url) => resolveSkillMarkdownLink(url, file.path, knownPaths),
       fileLinker,
+      ...(skillSourceRoot
+        ? {
+            sourceDirectory: dirname(join(skillSourceRoot, file.path)),
+            assetRoot: skillSourceRoot,
+          }
+        : {}),
       onMermaid: () => {
         pageHasMermaid = true
       },

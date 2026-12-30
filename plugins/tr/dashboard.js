@@ -1,7 +1,7 @@
 import { createServer } from "node:http"
 import { readFile, readdir, stat } from "node:fs/promises"
 import { homedir } from "node:os"
-import { dirname, join, resolve, basename } from "node:path"
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
 import {
   BACK_ICON_SVG,
   buildHtml,
@@ -2551,6 +2551,41 @@ async function fileProjectDirectory(archiveRoot, hash) {
   )
 }
 
+async function fileSourcePath(archiveRoot, hash) {
+  const entry = await readHistoryEntry(archiveRoot, hash)
+  if (typeof entry?.sourcePath === "string" && entry.sourcePath) return entry.sourcePath
+  try {
+    const meta = JSON.parse(await readFile(join(archiveRoot, hash, "meta.json"), "utf8"))
+    if (typeof meta?.sourcePath === "string" && meta.sourcePath) return meta.sourcePath
+  } catch {
+    // Older archives may not have a metadata file.
+  }
+  return null
+}
+
+function isPathInside(root, target) {
+  const path = relative(root, target)
+  return path === "" || (!path.startsWith("..") && !isAbsolute(path))
+}
+
+function imageRenderOptions({ sourcePath, sourceDirectory, projectDirectory, assetRoot } = {}) {
+  const directory =
+    typeof sourceDirectory === "string" && sourceDirectory.trim()
+      ? resolve(sourceDirectory)
+      : typeof sourcePath === "string" && sourcePath.trim()
+        ? dirname(resolve(sourcePath))
+        : ""
+  if (!directory) return {}
+  let root = directory
+  if (typeof assetRoot === "string" && assetRoot.trim()) {
+    root = resolve(assetRoot)
+  } else if (typeof projectDirectory === "string" && projectDirectory.trim()) {
+    const project = resolve(projectDirectory)
+    if (isPathInside(project, directory)) root = project
+  }
+  return { sourceDirectory: directory, assetRoot: root }
+}
+
 async function manifestProjectDirectory(archiveRoot, skillId) {
   try {
     const manifest = JSON.parse(
@@ -2745,8 +2780,16 @@ export class TrDashboard {
     this.activeOriginalHtml = null
     if (original && typeof original === "object") {
       const projectDirectory = normalizeProjectDirectory(original.projectDirectory)
+      const sourcePath = typeof original.sourcePath === "string" ? original.sourcePath : ""
+      const sourceDirectory =
+        typeof original.sourceDirectory === "string" ? original.sourceDirectory : ""
       if (typeof original.markdown === "string" && original.markdown.trim()) {
-        this.activeOriginal = { markdown: original.markdown, projectDirectory }
+        this.activeOriginal = {
+          markdown: original.markdown,
+          projectDirectory,
+          sourcePath,
+          sourceDirectory,
+        }
       } else if (Array.isArray(original.files)) {
         const files = original.files
           .filter(
@@ -2759,6 +2802,7 @@ export class TrDashboard {
             skillId: typeof original.skillId === "string" ? original.skillId : active.id || "",
             files,
             projectDirectory,
+            sourceDirectory,
           }
         }
       }
@@ -2773,6 +2817,11 @@ export class TrDashboard {
     const renderOptions = {
       projectDirectory: this.activeOriginal.projectDirectory,
       editorLinkTemplate: this.settings.editorLinkTemplate,
+      ...imageRenderOptions({
+        sourcePath: this.activeOriginal.sourcePath,
+        sourceDirectory: this.activeOriginal.sourceDirectory,
+        projectDirectory: this.activeOriginal.projectDirectory,
+      }),
     }
     if (typeof this.activeOriginal.markdown === "string") {
       const markdown = this.activeOriginal.markdown
@@ -2791,12 +2840,15 @@ export class TrDashboard {
       const dir = detectMarkdownDirection(file.markdown)
       return { ...file, dir, lang: dir === "ltr" ? "en" : "ar" }
     })
+    const skillSourceDirectory =
+      this.activeOriginal.sourceDirectory || (await this.skillSourceDirectory(skillId))
     const html = (
       await buildSkillHtml({
         skillId,
         files,
         projectDirectory: renderOptions.projectDirectory,
         editorLinkTemplate: renderOptions.editorLinkTemplate,
+        sourceDirectory: skillSourceDirectory || undefined,
       })
     ).replace(" — Translation</title>", " — Original</title>")
     this.activeOriginalHtml = html
@@ -2896,7 +2948,7 @@ export class TrDashboard {
 
   previewMarkdown(id, index) {
     if (!this.preview || this.preview.id !== id) return null
-    if (this.preview.kind === "reply") {
+    if (this.preview.kind === "reply" || this.preview.kind === "file") {
       return typeof this.preview.source === "string" ? this.preview.source : null
     }
     if (Number.isInteger(index) && Array.isArray(this.preview.files)) {
@@ -2904,6 +2956,39 @@ export class TrDashboard {
       return typeof text === "string" ? text : null
     }
     return null
+  }
+
+  async skillSourceDirectory(skillId) {
+    try {
+      const resolved = await resolveSkillDirectory(skillId, this.skillSourceOptions)
+      return resolved.skillDir
+    } catch {
+      return null
+    }
+  }
+
+  async previewImageOptions(index) {
+    const preview = this.preview
+    if (!preview) return {}
+    if (preview.kind === "file") {
+      return imageRenderOptions({
+        sourcePath: preview.sourcePath,
+        projectDirectory: preview.projectDirectory,
+      })
+    }
+    if (preview.kind === "skill") {
+      const root =
+        typeof preview.sourceDirectory === "string" && preview.sourceDirectory.trim()
+          ? preview.sourceDirectory
+          : await this.skillSourceDirectory(preview.skillId)
+      const file = Array.isArray(preview.files) ? preview.files[index] : null
+      if (!root || !file || typeof file.path !== "string") return {}
+      return {
+        sourceDirectory: dirname(join(root, file.path)),
+        assetRoot: resolve(root),
+      }
+    }
+    return {}
   }
 
   async hasOriginalSkill(skillId) {
@@ -2948,6 +3033,7 @@ export class TrDashboard {
   async originalSkillHtml(skillId) {
     if (this.originalSkillCache.has(skillId)) return this.originalSkillCache.get(skillId)
     const projectDirectory = await manifestProjectDirectory(this.skillsRoot, skillId)
+    const sourceDirectory = await this.skillSourceDirectory(skillId)
     const files = (await this.loadOriginalSkillFiles(skillId)).map((file) => {
       const dir = detectMarkdownDirection(file.markdown)
       return { ...file, dir, lang: dir === "ltr" ? "en" : "ar" }
@@ -2958,6 +3044,7 @@ export class TrDashboard {
         files,
         projectDirectory,
         editorLinkTemplate: this.settings.editorLinkTemplate,
+        sourceDirectory: sourceDirectory || undefined,
       })
     ).replace(
       `<title>@${skillId} — Translation</title>`,
@@ -2971,6 +3058,7 @@ export class TrDashboard {
     if (this.skillHtmlCache.has(skillId)) return this.skillHtmlCache.get(skillId)
     try {
       const projectDirectory = await manifestProjectDirectory(this.skillsRoot, skillId)
+      const sourceDirectory = await this.skillSourceDirectory(skillId)
       const files = await collectSkillFiles(join(this.skillsRoot, skillId, "translations"))
       if (files.length > 0) {
         const pages = await Promise.all(
@@ -2984,6 +3072,7 @@ export class TrDashboard {
           files: pages,
           projectDirectory,
           editorLinkTemplate: this.settings.editorLinkTemplate,
+          sourceDirectory: sourceDirectory || undefined,
         })
         this.skillHtmlCache.set(skillId, html)
         return html
@@ -3368,6 +3457,7 @@ export class TrDashboard {
             title: "Original preview",
             projectDirectory: this.preview?.projectDirectory,
             editorLinkTemplate: this.settings.editorLinkTemplate,
+            ...(await this.previewImageOptions(index)),
           })
           this.previewHtmlCache.set(cacheKey, html)
         }
@@ -3474,6 +3564,8 @@ export class TrDashboard {
       }
       try {
         const projectDirectory = await fileProjectDirectory(this.filesRoot, hash)
+        const sourcePath = await fileSourcePath(this.filesRoot, hash)
+        const imageOptions = imageRenderOptions({ sourcePath, projectDirectory })
         if (original) {
           let html = this.originalFileHtmlCache.get(hash)
           if (!html) {
@@ -3485,6 +3577,7 @@ export class TrDashboard {
               title: "Original source",
               projectDirectory,
               editorLinkTemplate: this.settings.editorLinkTemplate,
+              ...imageOptions,
             })
             this.originalFileHtmlCache.set(hash, html)
           }
@@ -3496,6 +3589,7 @@ export class TrDashboard {
             html = await buildHtml(markdown, {
               projectDirectory,
               editorLinkTemplate: this.settings.editorLinkTemplate,
+              ...imageOptions,
             })
             this.fileHtmlCache.set(hash, html)
           }

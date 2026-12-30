@@ -34,9 +34,15 @@ self-contained with its own `package.json`, lockfile, tests, and runtime depende
   chat history.
 - `lib.js`: Markdown renderer, Shiki highlighting (`github-dark-default`), rainbow brackets and
   variables, variable click highlighting, `buildHtml` single-page output, copy-icon SVG constants,
-  `jsonForScript`, prose/inline-code file-reference links, Mermaid diagram block rendering
-  (`mermaidScriptBlock` embeds `node_modules/mermaid/dist/mermaid.min.js` only when a page has a
-  `mermaid` fence; dark/strict theme with visible-node rendering and source `<details>` fallback).
+  `jsonForScript`, prose/inline-code file-reference links, image rendering (Markdown `![alt](url)`,
+  sanitized `<picture>`/`<source>`/`<img>` HTML blocks and inline images, `data:image/...` base64
+  sources; Freedium `/img/medium/<size>/<id>` paths map to
+  `https://miro.medium.com/v2/resize:fit:<size>/<id>` and other root-relative/relative image URLs
+  resolve against the frontmatter `freedium_url`/`source_url` URL; local file/skill relative images
+  are read from the Markdown directory within `assetRoot` and inlined as data URLs), Mermaid diagram block
+  rendering (`mermaidScriptBlock` embeds `node_modules/mermaid/dist/mermaid.min.js` only when a
+  page has a `mermaid` fence; dark/strict theme with visible-node rendering and source
+  `<details>` fallback).
 - `fileLinks.js`: project file index (`buildProjectFileIndex`, skipping `.git`/`node_modules`/build
   folders), file-reference resolution (absolute, relative, unique bare names), editor template
   normalization and `{file}`/`{relativePath}`/`{project}`/`{line}`/`{column}` substitution.
@@ -128,7 +134,9 @@ self-contained with its own `package.json`, lockfile, tests, and runtime depende
   line. `getState()` includes `prompts` sorted by `updatedAt` desc; CRUD broadcasts SSE state and
   `/content/prompt/<id>` renders Markdown. Keep unsaved editor drafts intact across unrelated SSE
   updates and do not auto-select a translation while the prompt editor is open.
-- **Offline output:** generated pages must not load CDN/network assets. Skill archives store original
+- **Offline output:** generated pages must not load CDN/network assets for the reader UI, scripts,
+  styles, or fonts; remote Markdown/HTML content images may load from their referenced image URLs
+  (lazy loaded), while local relative images are inlined as base64 data URLs. Skill archives store original
   Markdown under `sources/`; replies and Markdown files store `source.md` so the **Translation / Original**
   toggle works offline. Mermaid diagrams inline the local `mermaid@11.12.0` bundle only on pages with
   a `mermaid` fenced block (never a CDN), and Mermaid source remains protected/untranslated code.
