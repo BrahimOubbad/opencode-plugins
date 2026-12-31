@@ -15,7 +15,7 @@ page with syntax-highlighted code.
 - A single browser translation center lists all translated skills, Markdown files, replies, sessions, clipboard text, and saved prompts in one page; selecting an item shows it in the main pane.
 - A global **Prompts** section saves reusable Markdown prompts with title/body/timestamps, add/edit/delete, copy-to-clipboard, and search.
 - English LTR dashboard UI with a shadcn/ui-inspired design system (CSS variables, light/dark/system themes, tabs, cards, inputs, dialogs, buttons); offline single-page implementation with no frontend build step.
-- Each translation has a **Translation / Original** toggle in the toolbar to preview either the translated page or the original Markdown source.
+- Each translation has a **Translation / Original** toggle in the toolbar to preview either the translated page or the original Markdown source while preserving the relative scroll position.
 - File and line references such as `MediaSelectionGraph.kt:63` or `shared/src/Foo.kt:63:4` in rendered pages (prose and inline code) become links that open the file at that line in Android Studio. Relative and bare file names resolve against the translation's project directory when unique; fenced code blocks are left untouched.
 - Translation loading progress appears in the same open browser dashboard window, keeping the original Markdown preview visible while the model translates. While the dashboard is connected, later translations update it without opening new windows.
 - Before a new translation is sent to the model, the dashboard shows a preview of the original reply text or the skill files that still need translation, with **Translate now** and **Cancel** actions. Cached content skips the preview step.

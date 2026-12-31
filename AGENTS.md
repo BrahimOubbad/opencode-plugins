@@ -75,7 +75,9 @@ self-contained with its own `package.json`, lockfile, tests, and runtime depende
   `/content/file/<hash>[/original]`. State exposes `sessions` grouped from reply history and a
   separate `clipboard` list; the dashboard has `sessions`, `prompts`, and `clipboard` tabs (clips use
   the reply content route). Session translation rows render in the left sidebar with a back arrow
-  returning to the sessions list; clicking a row opens its document in the main pane. The dashboard
+  returning to the sessions list; clicking a row opens its document in the main pane. The
+  **Translation / Original** toggle preserves the relative iframe scroll position across the
+  switch. The dashboard
   UI is English LTR (`<html lang="en" dir="ltr">`) with a
   shadcn/ui-inspired vanilla CSS token system (no React/build step, offline assets only); rendered
   translation content stays direction-aware (Arabic RTL, English LTR, code LTR).

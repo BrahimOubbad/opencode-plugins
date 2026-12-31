@@ -292,6 +292,12 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
   assert.match(html, /navPrev\.addEventListener\("click"/)
   assert.match(html, /navNext\.addEventListener\("click"/)
   assert.match(html, /viewMode = hasOriginal\(kind, id\) \? "original" : "translated"/)
+  assert.match(html, /const captureFrameScroll = \(\) =>/)
+  assert.match(html, /const restorePendingFrameScroll = \(\) =>/)
+  assert.match(html, /const setFrameSource = \(source, options = \{\}\) =>/)
+  assert.match(html, /updateFrameSource\(\{ preserveScroll: true \}\)/)
+  assert.match(html, /frame\.addEventListener\("load", restorePendingFrameScroll\)/)
+  assert.match(html, /win\.scrollTo\(0, position\.ratio \* maxScroll\)/)
   assert.match(html, /data-theme="dark"/)
   assert.match(html, /new EventSource\("\/events"\)/)
   assert.match(html, /\/api\/active\/original/)
@@ -917,4 +923,171 @@ test("uses source text for original preview when the source has only code", asyn
   assert.doesNotMatch(state.replies[0].originalPreview, /[\u0600-\u06FF]/)
   assert.match(state.files[0].originalPreview, /val answer = 42/)
   assert.doesNotMatch(state.files[0].originalPreview, /[\u0600-\u06FF]/)
+})
+
+function createFrameScrollHarness(source) {
+  const timers = new Map()
+  let nextTimerId = 1
+  const frame = {
+    dataset: {},
+    src: "",
+    contentWindow: null,
+    contentDocument: null,
+  }
+
+  const api = new Function(
+    "frame",
+    "setTimeout",
+    "clearTimeout",
+    `
+      let pendingFrameScroll = null;
+      let selected = null;
+      let viewMode = "translated";
+      ${source}
+      return {
+        restorePendingFrameScroll,
+        setFrameSource,
+        updateFrameSource,
+        hasPending: () => pendingFrameScroll !== null,
+        setSelected: (value) => { selected = value; },
+        setViewMode: (value) => { viewMode = value; },
+      };
+    `,
+  )(
+    frame,
+    (fn, delay) => {
+      const id = nextTimerId++
+      timers.set(id, { fn, delay })
+      return id
+    },
+    (id) => {
+      timers.delete(id)
+    },
+  )
+
+  const setFrameDocument = ({ scrollTop = 0, scrollHeight, innerHeight = 200 }) => {
+    let currentScrollHeight = scrollHeight
+    const scrollingElement = { scrollTop, scrollHeight: currentScrollHeight }
+    const documentElement = { scrollHeight: currentScrollHeight, clientHeight: innerHeight }
+    const body = { scrollHeight: currentScrollHeight }
+    const listeners = new Map()
+    const win = {
+      scrollY: scrollTop,
+      innerHeight,
+      scrollCalls: [],
+      addEventListener(type, handler, options = {}) {
+        if (!listeners.has(type)) listeners.set(type, [])
+        listeners.get(type).push({ handler, once: Boolean(options && options.once) })
+      },
+      removeEventListener(type, handler) {
+        const list = listeners.get(type) || []
+        listeners.set(
+          type,
+          list.filter((entry) => entry.handler !== handler),
+        )
+      },
+      dispatch(type) {
+        const list = [...(listeners.get(type) || [])]
+        for (const entry of list) {
+          if (entry.once) {
+            listeners.set(
+              type,
+              (listeners.get(type) || []).filter((candidate) => candidate !== entry),
+            )
+          }
+          entry.handler({ type })
+        }
+      },
+      scrollTo(x, y) {
+        this.scrollY = y
+        scrollingElement.scrollTop = y
+        this.scrollCalls.push({ x, y })
+      },
+    }
+    frame.contentWindow = win
+    frame.contentDocument = { scrollingElement, documentElement, body }
+    return {
+      win,
+      setScrollHeight(nextHeight) {
+        currentScrollHeight = nextHeight
+        scrollingElement.scrollHeight = nextHeight
+        documentElement.scrollHeight = nextHeight
+        body.scrollHeight = nextHeight
+      },
+    }
+  }
+
+  const runTimers = (maxDelay = Infinity) => {
+    const due = [...timers.entries()]
+      .filter(([, timer]) => timer.delay <= maxDelay)
+      .sort((a, b) => a[1].delay - b[1].delay)
+    for (const [id, timer] of due) {
+      if (!timers.has(id)) continue
+      timers.delete(id)
+      timer.fn()
+    }
+  }
+
+  return { api, frame, setFrameDocument, runTimers, pendingTimerCount: () => timers.size }
+}
+
+test("preserves relative iframe scroll across translation/original switches", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "opencode-tr-dashboard-scroll-"))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const dashboard = await new TrDashboard({
+    skillsRoot: join(root, "skills"),
+    repliesRoot: join(root, "replies"),
+    filesRoot: join(root, "files"),
+    settingsFile: join(root, "settings.json"),
+  }).start()
+  t.after(() => dashboard.close())
+  const html = await (await fetch(dashboard.url)).text()
+  const start = html.indexOf("  const clearFrameScrollRestore = () => {")
+  const updateStart = html.indexOf("  const updateFrameSource = (options = {}) => {", start)
+  const end = html.indexOf("\n  };", updateStart)
+  assert.ok(start >= 0 && updateStart > start && end > updateStart)
+  const source = html.slice(start, end + "\n  };".length)
+  const { api, frame, setFrameDocument, runTimers, pendingTimerCount } =
+    createFrameScrollHarness(source)
+
+  api.setSelected({ kind: "reply", id: replyHash })
+  setFrameDocument({ scrollTop: 400, scrollHeight: 1200, innerHeight: 200 })
+  api.setFrameSource("/content/reply/" + replyHash, {})
+
+  api.setViewMode("original")
+  api.updateFrameSource({ preserveScroll: true })
+  assert.equal(frame.src, "/content/reply/" + replyHash + "/original")
+  assert.equal(api.hasPending(), true)
+
+  const original = setFrameDocument({ scrollTop: 0, scrollHeight: 2200, innerHeight: 200 })
+  api.restorePendingFrameScroll()
+  assert.deepEqual(original.win.scrollCalls, [{ x: 0, y: 800 }])
+
+  original.setScrollHeight(3200)
+  runTimers(60)
+  assert.equal(original.win.scrollCalls.at(-1).y, 1200)
+
+  original.win.dispatch("wheel")
+  assert.equal(api.hasPending(), false)
+  const callsAfterCancel = original.win.scrollCalls.length
+  original.setScrollHeight(4200)
+  runTimers()
+  assert.equal(original.win.scrollCalls.length, callsAfterCancel)
+  original.setScrollHeight(3200)
+
+  api.setViewMode("translated")
+  api.updateFrameSource({ preserveScroll: true })
+  const translatedAgain = setFrameDocument({ scrollTop: 0, scrollHeight: 1200, innerHeight: 200 })
+  api.restorePendingFrameScroll()
+  assert.equal(translatedAgain.win.scrollY, 400)
+
+  api.setViewMode("original")
+  api.updateFrameSource({ preserveScroll: true })
+  assert.equal(api.hasPending(), true)
+  api.setFrameSource("/content/file/" + fileHash, {})
+  assert.equal(api.hasPending(), false)
+  assert.equal(pendingTimerCount(), 0)
+  const callsBeforeNoopLoad = frame.contentWindow.scrollCalls.length
+  api.restorePendingFrameScroll()
+  assert.equal(frame.contentWindow.scrollCalls.length, callsBeforeNoopLoad)
 })

@@ -947,6 +947,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
   let previewFileIndex = 0;
   let previewBusy = false;
   let showingActiveOriginal = null;
+  let pendingFrameScroll = null;
 
   const systemDark = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
 
@@ -1489,17 +1490,143 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
     updateNavControls();
   };
 
-  const setFrameSource = (source) => {
-    if (frame.dataset.src === source) return;
+  const clearFrameScrollRestore = () => {
+    const pending = pendingFrameScroll;
+    if (!pending) return;
+    pending.cancelled = true;
+    pendingFrameScroll = null;
+    for (const timer of pending.timers) clearTimeout(timer);
+    pending.timers.length = 0;
+    if (pending.cleanup) {
+      try {
+        pending.cleanup();
+      } catch {}
+      pending.cleanup = null;
+    }
+  };
+
+  const captureFrameScroll = () => {
+    try {
+      const win = frame.contentWindow;
+      const doc = frame.contentDocument;
+      if (!win || !doc) return null;
+      const scrolling = doc.scrollingElement || doc.documentElement || doc.body;
+      if (!scrolling) return null;
+      const scrollTop =
+        typeof win.scrollY === "number" ? win.scrollY : scrolling.scrollTop || 0;
+      const viewportHeight =
+        win.innerHeight || (doc.documentElement && doc.documentElement.clientHeight) || 0;
+      const scrollHeight = Math.max(
+        scrolling.scrollHeight || 0,
+        (doc.documentElement && doc.documentElement.scrollHeight) || 0,
+        (doc.body && doc.body.scrollHeight) || 0,
+      );
+      const maxScroll = Math.max(0, scrollHeight - viewportHeight);
+      return {
+        ratio: maxScroll > 0 ? Math.min(1, Math.max(0, scrollTop / maxScroll)) : 0,
+      };
+    } catch {
+      return null;
+    }
+  };
+
+  const applyFrameScrollRestore = (position) => {
+    try {
+      const win = frame.contentWindow;
+      const doc = frame.contentDocument;
+      if (!win || !doc) return false;
+      const scrolling = doc.scrollingElement || doc.documentElement || doc.body;
+      if (!scrolling) return false;
+      const viewportHeight =
+        win.innerHeight || (doc.documentElement && doc.documentElement.clientHeight) || 0;
+      const scrollHeight = Math.max(
+        scrolling.scrollHeight || 0,
+        (doc.documentElement && doc.documentElement.scrollHeight) || 0,
+        (doc.body && doc.body.scrollHeight) || 0,
+      );
+      const maxScroll = Math.max(0, scrollHeight - viewportHeight);
+      if (maxScroll <= 0) return false;
+      win.scrollTo(0, position.ratio * maxScroll);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const finishFrameScrollRestore = (pending) => {
+    if (pending.cleanup) {
+      try {
+        pending.cleanup();
+      } catch {}
+      pending.cleanup = null;
+    }
+    if (pendingFrameScroll === pending) pendingFrameScroll = null;
+  };
+
+  const restorePendingFrameScroll = () => {
+    const pending = pendingFrameScroll;
+    if (!pending || pending.cancelled) return;
+    const apply = () => {
+      if (pending.cancelled || pendingFrameScroll !== pending) return;
+      applyFrameScrollRestore(pending.position);
+    };
+    apply();
+    try {
+      const win = frame.contentWindow;
+      if (win && !pending.cleanup) {
+        const cancel = () => clearFrameScrollRestore();
+        const events = ["pointerdown", "wheel", "touchstart", "keydown"];
+        for (const name of events) {
+          win.addEventListener(name, cancel, { once: true, passive: true });
+        }
+        pending.cleanup = () => {
+          for (const name of events) win.removeEventListener(name, cancel);
+        };
+      }
+    } catch {}
+    const delays = [60, 200, 500, 1000];
+    let remaining = delays.length;
+    for (const delay of delays) {
+      const timer = setTimeout(() => {
+        if (pending.cancelled || pendingFrameScroll !== pending) return;
+        apply();
+        remaining -= 1;
+        if (remaining === 0) finishFrameScrollRestore(pending);
+      }, delay);
+      pending.timers.push(timer);
+    }
+  };
+
+  const beginFrameScrollRestore = (position) => {
+    clearFrameScrollRestore();
+    if (!position) return;
+    pendingFrameScroll = {
+      position,
+      cancelled: false,
+      timers: [],
+      cleanup: null,
+    };
+  };
+
+  const setFrameSource = (source, options = {}) => {
+    if (frame.dataset.src === source) {
+      if (!options.preserveScroll) clearFrameScrollRestore();
+      return;
+    }
+    if (options.preserveScroll) {
+      beginFrameScrollRestore(captureFrameScroll());
+    } else {
+      clearFrameScrollRestore();
+    }
     frame.dataset.src = source;
     frame.src = source;
   };
 
-  const updateFrameSource = () => {
+  const updateFrameSource = (options = {}) => {
     if (!selected) return;
     const contentKind = selected.kind === "clipboard" ? "reply" : selected.kind;
     const base = "/content/" + contentKind + "/" + encodeURIComponent(selected.id);
-    setFrameSource(viewMode === "original" ? base + "/original" : base);
+    setFrameSource(viewMode === "original" ? base + "/original" : base, options);
   };
 
   const renderCrumb = () => {
@@ -2359,11 +2486,14 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
       window.open(frame.src, "_blank", "noopener");
     }
   });
+  frame.addEventListener("load", restorePendingFrameScroll);
   modeToggle.addEventListener("click", (event) => {
     const button = event.target instanceof Element ? event.target.closest("[data-view-mode]") : null;
     if (!button || button.disabled) return;
-    viewMode = button.dataset.viewMode === "original" ? "original" : "translated";
-    updateFrameSource();
+    const nextMode = button.dataset.viewMode === "original" ? "original" : "translated";
+    if (nextMode === viewMode) return;
+    viewMode = nextMode;
+    updateFrameSource({ preserveScroll: true });
     updateModeToggle();
   });
   navPrev.addEventListener("click", () => navigateSelected(-1));
