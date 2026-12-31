@@ -223,7 +223,11 @@ current OpenCode location and then the plugin process working directory.
 
 Open **Settings** from the top bar to manage dashboard settings:
 
-- **Theme**: dark, light, or system.
+- **Dashboard theme**: dark, light, or system.
+- **Reader theme**: theme for rendered Markdown pages (default **Obsidian Dark**). Available themes:
+  Obsidian Dark (default), Obsidian Slate, Warm Ember, Midnight Indigo, GitHub Dark, Notion Dark,
+  Medium Dark, Substack Reader, Linear Dark, and Vercel Geist Dark. Changing the reader theme clears
+  reader page caches and reloads the open preview.
 - **Default tab**: All, Sessions, Reply history, Clipboard, Prompts, Skills, or Files.
 - **Auto-select latest translation**: automatically open a newly completed translation in the content
   pane.

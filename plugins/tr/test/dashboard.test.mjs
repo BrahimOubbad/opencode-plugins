@@ -275,6 +275,10 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
   assert.match(html, /id="notify-permission"/)
   assert.match(html, /id="notify-permission-button"/)
   assert.match(html, /id="editor-template"/)
+  assert.match(html, /id="reader-theme"/)
+  assert.match(html, /value="obsidian-dark"/)
+  assert.match(html, /value="github-dark"/)
+  assert.match(html, /READER_THEMES = /)
   assert.match(html, /Translate is done/)
   assert.match(html, /speechSynthesis/)
   assert.match(html, /Notification\.requestPermission/)
@@ -311,6 +315,7 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
   assert.deepEqual(state.prompts, [])
   assert.deepEqual(state.settings, {
     theme: "dark",
+    readerTheme: "obsidian-dark",
     defaultTab: "all",
     autoSelectLatest: true,
     previewBeforeTranslate: true,
@@ -535,6 +540,7 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       theme: "light",
+      readerTheme: "github-dark",
       defaultTab: "skills",
       autoSelectLatest: false,
       focusBrowserOnRun: false,
@@ -545,6 +551,7 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
   assert.equal(savedResponse.status, 200)
   assert.deepEqual(await savedResponse.json(), {
     theme: "light",
+    readerTheme: "github-dark",
     defaultTab: "skills",
     autoSelectLatest: false,
     previewBeforeTranslate: true,
@@ -555,6 +562,7 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
   const updatedState = await (await fetch(new URL("/api/state", dashboard.url))).json()
   assert.deepEqual(updatedState.settings, {
     theme: "light",
+    readerTheme: "github-dark",
     defaultTab: "skills",
     autoSelectLatest: false,
     previewBeforeTranslate: true,
@@ -565,7 +573,10 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
   const updatedReplyResponse = await fetch(
     new URL(`/content/reply/${sessionReplyHash}`, dashboard.url),
   )
-  assert.match(await updatedReplyResponse.text(), /idea:\/\/open\?file=/)
+  const updatedReplyHtml = await updatedReplyResponse.text()
+  assert.match(updatedReplyHtml, /idea:\/\/open\?file=/)
+  assert.match(updatedReplyHtml, /--bg: #0d1117/)
+  assert.match(updatedReplyHtml, /--content-width: 860px/)
 
   const persisted = await new TrDashboard({
     skillsRoot,
@@ -578,6 +589,7 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
   const persistedState = await (await fetch(new URL("/api/state", persisted.url))).json()
   assert.deepEqual(persistedState.settings, {
     theme: "light",
+    readerTheme: "github-dark",
     defaultTab: "skills",
     autoSelectLatest: false,
     previewBeforeTranslate: true,
@@ -591,6 +603,7 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       theme: "neon",
+      readerTheme: "neon-reader",
       defaultTab: "bad",
       autoSelectLatest: "yes",
       focusBrowserOnRun: "yes",
@@ -600,6 +613,7 @@ test("serves the dashboard, state, and archived content pages", async (t) => {
   })
   assert.deepEqual(await invalidResponse.json(), {
     theme: "dark",
+    readerTheme: "obsidian-dark",
     defaultTab: "all",
     autoSelectLatest: true,
     previewBeforeTranslate: true,

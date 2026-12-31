@@ -227,6 +227,7 @@ export async function translateReplyWithCache(options = {}) {
   const html = await buildHtml(translatedMarkdown, {
     projectDirectory: entryProjectDirectory,
     editorLinkTemplate: options.editorLinkTemplate,
+    readerTheme: options.readerTheme,
   })
   return {
     html,

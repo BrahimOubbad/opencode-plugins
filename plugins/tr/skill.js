@@ -20,6 +20,7 @@ import {
 } from "./lib.js"
 
 import { buildProjectFileIndex, createFileLinker, normalizeProjectDirectory } from "./fileLinks.js"
+import { normalizeReaderTheme, readerThemeCss } from "./readerThemes.js"
 
 const ARCHIVE_VERSION = 2
 const SKILL_MARKDOWN_PATTERN = /\.(?:md|markdown)$/i
@@ -794,7 +795,7 @@ const SKILL_PAGE_STYLE = `
   border-bottom: 1px solid var(--border);
 }
 .sidebar-skill-name {
-  color: #f0f6fc;
+  color: var(--heading);
   font-weight: 700;
   font-size: 15px;
   word-break: break-word;
@@ -820,7 +821,7 @@ const SKILL_PAGE_STYLE = `
   border-radius: 6px;
   user-select: none;
 }
-.tree-folder > summary:hover { background: rgba(255, 255, 255, 0.04); }
+.tree-folder > summary:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
 .tree-children {
   margin-inline-start: 10px;
   padding-inline-start: 8px;
@@ -839,13 +840,13 @@ const SKILL_PAGE_STYLE = `
   text-overflow: ellipsis;
 }
 .tree-file:hover {
-  background: rgba(121, 192, 255, 0.12);
+  background: var(--code-hover);
   color: var(--text);
   text-decoration: none;
 }
 .tree-file.active {
-  background: rgba(121, 192, 255, 0.2);
-  color: #f0f6fc;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--heading);
   font-weight: 600;
 }
 .skill-main {
@@ -862,7 +863,7 @@ const SKILL_PAGE_STYLE = `
   align-items: center;
   gap: 10px;
   padding: 10px 24px;
-  background: rgba(13, 17, 23, 0.92);
+  background: color-mix(in srgb, var(--bg) 92%, transparent);
   backdrop-filter: blur(8px);
   border-bottom: 1px solid var(--border);
 }
@@ -894,7 +895,7 @@ const SKILL_PAGE_STYLE = `
   flex: 0 0 auto;
 }
 .copy-page-btn svg { display: block; }
-.copy-page-btn:hover { border-color: var(--accent); color: #f0f6fc; }
+.copy-page-btn:hover { border-color: var(--accent); color: var(--heading); }
 .copy-page-btn:disabled { opacity: 0.5; cursor: default; }
 .sidebar-toggle {
   display: none;
@@ -1120,8 +1121,10 @@ export async function buildSkillHtml({
   projectDirectory,
   editorLinkTemplate,
   sourceDirectory,
+  readerTheme,
 } = {}) {
   if (!Array.isArray(files) || files.length === 0) throw new Error("No translated skill pages to render")
+  const themeId = normalizeReaderTheme(readerTheme)
   const skillSourceRoot =
     typeof sourceDirectory === "string" && sourceDirectory.trim() ? resolve(sourceDirectory) : null
   const orderedFiles = [...files].sort((left, right) => {
@@ -1187,7 +1190,7 @@ export async function buildSkillHtml({
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <title>@${safeSkillId} — Translation</title>
-<style>${PAGE_STYLE}${SKILL_PAGE_STYLE}</style>
+<style>${PAGE_STYLE}${readerThemeCss(themeId)}${SKILL_PAGE_STYLE}</style>
 </head>
 <body>
 <div class="scroll-progress" aria-hidden="true"><div class="scroll-progress-bar" id="scroll-progress-bar"></div></div>

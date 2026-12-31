@@ -370,6 +370,7 @@ export default {
                   projectDirectory,
                   editorLinkTemplate: dashboard.settings.editorLinkTemplate,
                   sourceDirectory: result.skillDir,
+                  readerTheme: dashboard.settings.readerTheme,
                 })
                 await writeSkillHtmlFile(html, { skillId })
                 dashboard.finish({
@@ -464,6 +465,7 @@ export default {
                 session,
                 projectDirectory,
                 editorLinkTemplate: dashboard.settings.editorLinkTemplate,
+                readerTheme: dashboard.settings.readerTheme,
                 confirmPreview: previewEnabled
                   ? async (preview) => {
                       setStatus(`${replyLabel} preview`)

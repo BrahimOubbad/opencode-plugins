@@ -41,6 +41,11 @@ import {
   listPrompts,
   updatePrompt,
 } from "./prompts.js"
+import {
+  DEFAULT_READER_THEME,
+  normalizeReaderTheme,
+  readerThemeOptions,
+} from "./readerThemes.js"
 
 const SKILL_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const SOURCE_HASH_PATTERN = /^[a-f0-9]{64}$/
@@ -48,6 +53,7 @@ const THEMES = new Set(["dark", "light", "system"])
 const TABS = new Set(["all", "sessions", "skills", "files", "replies", "clipboard", "prompts"])
 const DEFAULT_SETTINGS = Object.freeze({
   theme: "dark",
+  readerTheme: DEFAULT_READER_THEME,
   defaultTab: "all",
   autoSelectLatest: true,
   previewBeforeTranslate: true,
@@ -59,6 +65,7 @@ const DEFAULT_SETTINGS = Object.freeze({
 function normalizeSettings(value) {
   return {
     theme: THEMES.has(value?.theme) ? value.theme : DEFAULT_SETTINGS.theme,
+    readerTheme: normalizeReaderTheme(value?.readerTheme),
     defaultTab: TABS.has(value?.defaultTab) ? value.defaultTab : DEFAULT_SETTINGS.defaultTab,
     autoSelectLatest:
       typeof value?.autoSelectLatest === "boolean"
@@ -101,6 +108,13 @@ async function readJsonBody(request, limit = 16 * 1024) {
     request.on("error", rejectBody)
   })
 }
+
+const READER_THEME_OPTIONS_HTML = readerThemeOptions()
+  .map((theme) => {
+    const label = theme.id === DEFAULT_READER_THEME ? `${theme.name} (default)` : theme.name
+    return `<option value="${theme.id}">${label}</option>`
+  })
+  .join("")
 
 const DASHBOARD_HTML = `<!doctype html>
 <html lang="en" dir="ltr" data-theme="dark">
@@ -606,6 +620,21 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
   direction: ltr;
   text-align: left;
 }
+.reader-theme-row { display: flex; align-items: center; gap: 10px; }
+.reader-theme-select {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--input);
+  background: var(--background);
+  color: var(--foreground);
+  border-radius: var(--radius);
+  padding: 7px 10px;
+  font: inherit;
+  font-size: 12.5px;
+}
+.reader-theme-select:focus { outline: none; border-color: var(--ring); box-shadow: 0 0 0 1px var(--ring); }
+.reader-theme-preview { display: flex; gap: 4px; flex: 0 0 auto; }
+.reader-theme-swatch { width: 18px; height: 18px; border-radius: 999px; border: 1px solid var(--border); }
 .modal-foot { display: flex; align-items: center; gap: 10px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); color: var(--muted-foreground); font-size: 11.5px; }
 .modal-foot .btn { margin-left: auto; }
 @media (max-width: 980px) {
@@ -761,13 +790,22 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
     <p class="modal-sub">Settings are saved locally and applied to the dashboard.</p>
 
     <div class="setting">
-      <span class="setting-title">Theme</span>
+      <span class="setting-title">Dashboard theme</span>
       <div class="segment" id="theme-options">
         <button type="button" data-theme-value="dark">Dark</button>
         <button type="button" data-theme-value="light">Light</button>
         <button type="button" data-theme-value="system">System</button>
       </div>
       <p class="setting-help">Dashboard appearance. “System” follows the operating system setting.</p>
+    </div>
+
+    <div class="setting">
+      <label class="setting-title" for="reader-theme">Reader theme</label>
+      <div class="reader-theme-row">
+        <select class="reader-theme-select" id="reader-theme">${READER_THEME_OPTIONS_HTML}</select>
+        <div class="reader-theme-preview" id="reader-theme-preview" aria-hidden="true"></div>
+      </div>
+      <p class="setting-help" id="reader-theme-help">Theme used for translated and original Markdown pages. Default: Obsidian Dark.</p>
     </div>
 
     <div class="setting">
@@ -843,7 +881,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
 
 <script>
 (() => {
-  const DEFAULT_SETTINGS = { theme: "dark", defaultTab: "all", autoSelectLatest: true, previewBeforeTranslate: true, focusBrowserOnRun: true, notifyOnFinish: true, editorLinkTemplate: ${jsonForScript(DEFAULT_EDITOR_LINK_TEMPLATE)} };
+  const DEFAULT_SETTINGS = { theme: "dark", readerTheme: ${jsonForScript(DEFAULT_READER_THEME)}, defaultTab: "all", autoSelectLatest: true, previewBeforeTranslate: true, focusBrowserOnRun: true, notifyOnFinish: true, editorLinkTemplate: ${jsonForScript(DEFAULT_EDITOR_LINK_TEMPLATE)} };
+  const READER_THEMES = ${jsonForScript(readerThemeOptions())};
   const sessionsGroup = document.getElementById("sessions-group");
   const skillsGroup = document.getElementById("skills-group");
   const filesGroup = document.getElementById("files-group");
@@ -918,6 +957,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
   const settingsDone = document.getElementById("settings-done");
   const settingsStatus = document.getElementById("settings-status");
   const themeOptions = document.getElementById("theme-options");
+  const readerThemeSelect = document.getElementById("reader-theme");
+  const readerThemePreview = document.getElementById("reader-theme-preview");
+  const readerThemeHelp = document.getElementById("reader-theme-help");
   const tabOptions = document.getElementById("tab-options");
   const autoSelect = document.getElementById("auto-select");
   const previewToggle = document.getElementById("preview-toggle");
@@ -1217,13 +1259,58 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
     speakTranslateDone();
   };
 
-  const applySettings = (next) => {
+  let appliedReaderTheme = null;
+  const reloadOpenReaderFrames = () => {
+    if (!frame.hidden && frame.dataset.src && frame.dataset.src !== "about:blank") {
+      const source = frame.dataset.src;
+      const position = captureFrameScroll();
+      frame.dataset.src = "";
+      if (position) beginFrameScrollRestore(position);
+      frame.src = source;
+    }
+    if (!previewPanel.hidden && previewFrame.dataset.src && previewFrame.dataset.src !== "about:blank") {
+      const pageUrl = previewFrame.dataset.src;
+      previewFrame.dataset.src = "";
+      previewFrame.src = pageUrl;
+    }
+  };
+
+  const updateReaderThemePreview = () => {
+    if (!readerThemeSelect || !readerThemePreview) return;
+    const selected = READER_THEMES.find((theme) => theme.id === settings.readerTheme) || READER_THEMES[0];
+    readerThemeSelect.value = selected.id;
+    readerThemePreview.replaceChildren();
+    for (const color of selected.swatches || []) {
+      const swatch = document.createElement("span");
+      swatch.className = "reader-theme-swatch";
+      swatch.style.background = color;
+      swatch.title = color;
+      readerThemePreview.append(swatch);
+    }
+    if (readerThemeHelp) {
+      readerThemeHelp.textContent =
+        (selected.description || "Theme used for translated and original Markdown pages.") +
+        (selected.id === DEFAULT_SETTINGS.readerTheme ? " (Default)" : "");
+    }
+  };
+
+  const applySettings = (next, { reloadReader = true } = {}) => {
     settings = { ...DEFAULT_SETTINGS, ...(next || {}) };
     document.documentElement.dataset.theme = resolvedTheme(settings.theme);
     for (const button of themeOptions.querySelectorAll("[data-theme-value]")) {
       const active = button.dataset.themeValue === settings.theme;
       button.classList.toggle("active", active);
       button.setAttribute("aria-pressed", active ? "true" : "false");
+    }
+    if (readerThemeSelect && document.activeElement !== readerThemeSelect) {
+      readerThemeSelect.value = settings.readerTheme;
+    }
+    updateReaderThemePreview();
+    if (reloadReader) {
+      if (appliedReaderTheme && appliedReaderTheme !== settings.readerTheme) {
+        reloadOpenReaderFrames();
+      }
+      appliedReaderTheme = settings.readerTheme;
     }
     for (const button of tabOptions.querySelectorAll("[data-tab-value]")) {
       const active = button.dataset.tabValue === settings.defaultTab;
@@ -2373,9 +2460,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
 
   const saveSettings = (patch) => {
     const next = { ...settings, ...patch };
-    applySettings(next);
+    applySettings(next, { reloadReader: false });
     settingsStatus.textContent = "Saving…";
-    fetch("/api/settings", {
+    return fetch("/api/settings", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(next),
@@ -2388,10 +2475,12 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
         state.settings = saved;
         applySettings(saved);
         settingsStatus.textContent = "Saved";
+        return saved;
       })
       .catch(() => {
         settingsStatus.textContent = "Failed to save settings";
         applySettings(state.settings);
+        return null;
       });
   };
 
@@ -2418,6 +2507,11 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:fo
     const button = event.target instanceof Element ? event.target.closest("[data-theme-value]") : null;
     if (button) saveSettings({ theme: button.dataset.themeValue });
   });
+  if (readerThemeSelect) {
+    readerThemeSelect.addEventListener("change", () => {
+      saveSettings({ readerTheme: readerThemeSelect.value });
+    });
+  }
   tabOptions.addEventListener("click", (event) => {
     const button = event.target instanceof Element ? event.target.closest("[data-tab-value]") : null;
     if (button) {
@@ -2806,6 +2900,7 @@ export class TrDashboard {
     this.originalReplyCache.clear()
     this.skillHtmlCache.clear()
     this.previewHtmlCache.clear()
+    this.activeOriginalHtml = null
   }
 
   async start() {
@@ -2947,6 +3042,7 @@ export class TrDashboard {
     const renderOptions = {
       projectDirectory: this.activeOriginal.projectDirectory,
       editorLinkTemplate: this.settings.editorLinkTemplate,
+      readerTheme: this.settings.readerTheme,
       ...imageRenderOptions({
         sourcePath: this.activeOriginal.sourcePath,
         sourceDirectory: this.activeOriginal.sourceDirectory,
@@ -2979,6 +3075,7 @@ export class TrDashboard {
         projectDirectory: renderOptions.projectDirectory,
         editorLinkTemplate: renderOptions.editorLinkTemplate,
         sourceDirectory: skillSourceDirectory || undefined,
+        readerTheme: renderOptions.readerTheme,
       })
     ).replace(" — Translation</title>", " — Original</title>")
     this.activeOriginalHtml = html
@@ -3175,6 +3272,7 @@ export class TrDashboard {
         projectDirectory,
         editorLinkTemplate: this.settings.editorLinkTemplate,
         sourceDirectory: sourceDirectory || undefined,
+        readerTheme: this.settings.readerTheme,
       })
     ).replace(
       `<title>@${skillId} — Translation</title>`,
@@ -3203,6 +3301,7 @@ export class TrDashboard {
           projectDirectory,
           editorLinkTemplate: this.settings.editorLinkTemplate,
           sourceDirectory: sourceDirectory || undefined,
+          readerTheme: this.settings.readerTheme,
         })
         this.skillHtmlCache.set(skillId, html)
         return html
@@ -3226,6 +3325,7 @@ export class TrDashboard {
       title: "Original source",
       projectDirectory,
       editorLinkTemplate: this.settings.editorLinkTemplate,
+      readerTheme: this.settings.readerTheme,
     })
     this.originalReplyCache.set(hash, html)
     return html
@@ -3587,6 +3687,7 @@ export class TrDashboard {
             title: "Original preview",
             projectDirectory: this.preview?.projectDirectory,
             editorLinkTemplate: this.settings.editorLinkTemplate,
+            readerTheme: this.settings.readerTheme,
             ...(await this.previewImageOptions(index)),
           })
           this.previewHtmlCache.set(cacheKey, html)
@@ -3629,6 +3730,7 @@ export class TrDashboard {
           dir,
           lang: dir === "ltr" ? "en" : "ar",
           title: prompt.title,
+          readerTheme: this.settings.readerTheme,
         })
         sendHtml(response, 200, html)
       } catch {
@@ -3674,6 +3776,7 @@ export class TrDashboard {
             html = await buildHtml(markdown, {
               projectDirectory,
               editorLinkTemplate: this.settings.editorLinkTemplate,
+              readerTheme: this.settings.readerTheme,
             })
             this.replyHtmlCache.set(hash, html)
           }
@@ -3707,6 +3810,7 @@ export class TrDashboard {
               title: "Original source",
               projectDirectory,
               editorLinkTemplate: this.settings.editorLinkTemplate,
+              readerTheme: this.settings.readerTheme,
               ...imageOptions,
             })
             this.originalFileHtmlCache.set(hash, html)
@@ -3719,6 +3823,7 @@ export class TrDashboard {
             html = await buildHtml(markdown, {
               projectDirectory,
               editorLinkTemplate: this.settings.editorLinkTemplate,
+              readerTheme: this.settings.readerTheme,
               ...imageOptions,
             })
             this.fileHtmlCache.set(hash, html)

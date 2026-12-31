@@ -46,6 +46,9 @@ self-contained with its own `package.json`, lockfile, tests, and runtime depende
   while preserving the original source in `<details>`, and source `<details>` fallback), and shared scroll UI
   (`SCROLL_UI_SCRIPT`/`PAGE_STYLE`: top progress bar and bottom-right scroll-to-top button in all
   reader pages).
+- `readerThemes.js`: reader theme catalog (`READER_THEMES`), default `obsidian-dark`, normalization,
+  and CSS variable/override generator (`readerThemeCss`) for the 10 dark reading themes consumed by
+  `buildHtml`/`buildSkillHtml`.
 - `fileLinks.js`: project file index (`buildProjectFileIndex`, skipping `.git`/`node_modules`/build
   folders), file-reference resolution (absolute, relative, unique bare names), editor template
   normalization and `{file}`/`{relativePath}`/`{project}`/`{line}`/`{column}` substitution.
@@ -148,7 +151,9 @@ self-contained with its own `package.json`, lockfile, tests, and runtime depende
   Older archives without saved sources fall back to the installed skill or
   disable original for replies/files.
 - **Settings:** dashboard server settings are in `state.settings`; UI changes are persisted via
-  `POST /api/settings` and TUI reads `dashboard.settings` for preview behavior.
+  `POST /api/settings` and TUI reads `dashboard.settings` for preview behavior. `settings.readerTheme`
+  selects the reader page theme (default `obsidian-dark`; validated by `normalizeReaderTheme`) and
+  changing it clears reader caches and reloads open reader iframes.
 - When adding another plugin, keep it self-contained under `plugins/<id>/` with its own `test` script
   and README; root `npm test` discovers all `plugins/*/package.json` automatically.
 
