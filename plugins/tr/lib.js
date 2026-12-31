@@ -190,6 +190,14 @@ export const MENU_ICON_SVG = strokeIcon(
 export const BACK_ICON_SVG = strokeIcon(
   '<path d="M19 12H5"/><path d="m12 19-7-7 7-7"/>',
 )
+export const SCROLL_TOP_ICON_SVG =
+  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 15-6-6-6 6"/></svg>'
+const ZOOM_OUT_ICON_SVG = strokeIcon(
+  '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/><path d="M8 11h6"/>',
+)
+const ZOOM_IN_ICON_SVG = strokeIcon(
+  '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/><path d="M8 11h6"/><path d="M11 8v6"/>',
+)
 
 export function jsonForScript(value) {
   return JSON.stringify(value)
@@ -1233,9 +1241,22 @@ function renderTable(lines, start, options) {
   return { html, next: index }
 }
 
+function verticalMermaidSource(source) {
+  return String(source)
+    .replace(/^([ \t]*(?:(?:flowchart(?:-elk)?|graph)[ \t]+))(?:LR|RL)\b/gim, "$1TD")
+    .replace(/^([ \t]*direction[ \t]+)(?:LR|RL)\b/gim, "$1TD")
+}
+
 function renderMermaidBlock(source) {
   const escaped = escapeHtml(source)
-  return `<figure class="mermaid-figure"><pre class="mermaid">${escaped}</pre><details class="mermaid-source"><summary>Diagram source</summary><pre><code>${escaped}</code></pre></details></figure>`
+  const rendered = escapeHtml(verticalMermaidSource(source))
+  const toolbar =
+    `<div class="mermaid-toolbar" role="group" aria-label="Diagram zoom controls">` +
+    `<button class="mermaid-zoom-btn" type="button" data-mermaid-zoom="out" title="Zoom out" aria-label="Zoom out">${ZOOM_OUT_ICON_SVG}</button>` +
+    `<button class="mermaid-zoom-btn mermaid-zoom-level" type="button" data-mermaid-zoom="reset" data-mermaid-zoom-level aria-label="Reset zoom (100%)" title="Reset zoom">100%</button>` +
+    `<button class="mermaid-zoom-btn" type="button" data-mermaid-zoom="in" title="Zoom in" aria-label="Zoom in">${ZOOM_IN_ICON_SVG}</button>` +
+    `</div>`
+  return `<figure class="mermaid-figure">${toolbar}<pre class="mermaid">${rendered}</pre><details class="mermaid-source"><summary>Diagram source</summary><pre><code>${escaped}</code></pre></details></figure>`
 }
 
 export function containsMermaidBlock(markdown) {
@@ -1256,12 +1277,78 @@ const MERMAID_RENDER_SCRIPT = `<script>
     theme: "dark",
     securityLevel: "strict",
   });
+  const MIN_ZOOM = 0.5;
+  const MAX_ZOOM = 3;
+  const ZOOM_STEP = 0.25;
+  const clampZoom = (value) => Math.round(Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value)) * 100) / 100;
+  const zoomOf = (figure) => {
+    const value = Number(figure.dataset.mermaidZoom || "1");
+    return Number.isFinite(value) ? clampZoom(value) : 1;
+  };
+  const measureSvg = (figure) => {
+    const svg = figure.querySelector(".mermaid svg");
+    if (!svg) return false;
+    if (!svg.hasAttribute("data-mermaid-original-max-width")) {
+      svg.setAttribute("data-mermaid-original-max-width", svg.style.maxWidth);
+    }
+    if (figure.dataset.mermaidBaseWidth && figure.dataset.mermaidBaseHeight) return true;
+    const rect = svg.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    figure.dataset.mermaidBaseWidth = String(rect.width);
+    figure.dataset.mermaidBaseHeight = String(rect.height);
+    figure.classList.add("mermaid-ready");
+    return true;
+  };
+  const applyZoom = (figure, value) => {
+    const zoom = clampZoom(value);
+    figure.dataset.mermaidZoom = String(zoom);
+    const percent = Math.round(zoom * 100) + "%";
+    const label = figure.querySelector("[data-mermaid-zoom-level]");
+    if (label) {
+      label.textContent = percent;
+      label.setAttribute("aria-label", "Reset zoom (" + percent + ")");
+    }
+    const svg = figure.querySelector(".mermaid svg");
+    if (!svg || !measureSvg(figure)) return;
+    const width = Number(figure.dataset.mermaidBaseWidth || "0");
+    const height = Number(figure.dataset.mermaidBaseHeight || "0");
+    if (!width || !height) return;
+    svg.style.maxWidth = "none";
+    svg.style.width = (width * zoom).toFixed(2) + "px";
+    svg.style.height = (height * zoom).toFixed(2) + "px";
+  };
+  const clearSize = (figure) => {
+    const svg = figure.querySelector(".mermaid svg");
+    if (svg) {
+      svg.style.width = "";
+      svg.style.height = "";
+      const originalMaxWidth = svg.getAttribute("data-mermaid-original-max-width");
+      if (originalMaxWidth !== null) svg.style.maxWidth = originalMaxWidth;
+      else svg.style.removeProperty("max-width");
+    }
+    delete figure.dataset.mermaidBaseWidth;
+    delete figure.dataset.mermaidBaseHeight;
+  };
+  const refitFigure = (figure) => {
+    clearSize(figure);
+    applyZoom(figure, 1);
+  };
+  const prepareFigures = () => {
+    for (const figure of document.querySelectorAll(".mermaid-figure")) {
+      const svg = figure.querySelector(".mermaid svg");
+      if (!svg) continue;
+      if (!figure.classList.contains("mermaid-ready")) {
+        if (!measureSvg(figure)) continue;
+      }
+      applyZoom(figure, zoomOf(figure));
+    }
+  };
   const renderVisible = () => {
     const nodes = Array.from(document.querySelectorAll(".mermaid")).filter(
       (node) => !node.hasAttribute("data-processed") && !node.closest("[hidden]"),
     );
     if (nodes.length === 0) return;
-    window.mermaid.run({ nodes }).catch(() => {});
+    window.mermaid.run({ nodes }).then(prepareFigures).catch(() => {});
   };
   renderVisible();
   const observed = new WeakSet();
@@ -1274,17 +1361,44 @@ const MERMAID_RENDER_SCRIPT = `<script>
     }
   };
   observeHiddenPages();
-  document.addEventListener("click", () => {
+  document.addEventListener("click", (event) => {
+    const button = event.target instanceof Element ? event.target.closest("[data-mermaid-zoom]") : null;
+    if (button) {
+      const figure = button.closest(".mermaid-figure");
+      if (figure) {
+        const action = button.dataset.mermaidZoom;
+        const current = zoomOf(figure);
+        if (action === "in") applyZoom(figure, current + ZOOM_STEP);
+        else if (action === "out") applyZoom(figure, current - ZOOM_STEP);
+        else if (action === "reset") refitFigure(figure);
+      }
+    }
     setTimeout(() => {
       observeHiddenPages();
       renderVisible();
+      prepareFigures();
     }, 0);
   });
   window.addEventListener("hashchange", () => {
     setTimeout(() => {
       observeHiddenPages();
       renderVisible();
+      prepareFigures();
     }, 0);
+  });
+  let resizeFrame = 0;
+  window.addEventListener("resize", () => {
+    if (resizeFrame) return;
+    resizeFrame = window.requestAnimationFrame(() => {
+      resizeFrame = 0;
+      for (const figure of document.querySelectorAll(".mermaid-figure")) {
+        if (zoomOf(figure) !== 1) continue;
+        const svg = figure.querySelector(".mermaid svg");
+        if (!svg) continue;
+        clearSize(figure);
+        if (measureSvg(figure)) applyZoom(figure, 1);
+      }
+    });
   });
 })()
 </script>`
@@ -1486,6 +1600,35 @@ a:hover { text-decoration: underline; }
   direction: ltr;
   text-align: center;
 }
+.mermaid-toolbar {
+  display: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  margin: -2px 0 8px;
+}
+.mermaid-figure.mermaid-ready .mermaid-toolbar { display: flex; }
+.mermaid-zoom-btn {
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  display: inline-grid;
+  place-items: center;
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.mermaid-zoom-btn:hover { background: rgba(255, 255, 255, 0.06); border-color: var(--border); color: var(--text); }
+.mermaid-zoom-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.mermaid-zoom-btn svg { display: block; }
+.mermaid-zoom-level { min-width: 48px; }
 .mermaid-figure .mermaid {
   margin: 0;
   padding: 4px;
@@ -1613,6 +1756,51 @@ img { max-width: 100%; height: auto; border-radius: 8px; }
 }
 .copy-md-btn svg { display: block; }
 .copy-md-btn:hover { border-color: var(--accent); color: #f0f6fc; }
+.scroll-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  z-index: 100;
+  pointer-events: none;
+  background: transparent;
+}
+.scroll-progress-bar {
+  height: 100%;
+  width: 100%;
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+  background: linear-gradient(90deg, var(--accent), #7ee787);
+  transition: transform 80ms linear;
+}
+.scroll-top-btn {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 40;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  background: var(--panel);
+  color: var(--soft);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(8px);
+  transition: opacity 140ms ease, transform 140ms ease, visibility 140ms ease, border-color 120ms ease, color 120ms ease;
+}
+.scroll-top-btn.visible { opacity: 1; visibility: visible; transform: translateY(0); }
+.scroll-top-btn:hover { border-color: var(--accent); color: #f0f6fc; }
+.scroll-top-btn svg { display: block; }
+@media (prefers-reduced-motion: reduce) {
+  .scroll-progress-bar, .scroll-top-btn, .mermaid-zoom-btn { transition: none; }
+}
 `
 
 export const VARIABLE_HIGHLIGHT_SCRIPT = `<script>
@@ -1734,6 +1922,37 @@ export const FILE_LINK_SCRIPT = `<script>
 })()
 </script>`
 
+export const SCROLL_UI_SCRIPT = `<script>
+(() => {
+  const bar = document.getElementById("scroll-progress-bar");
+  const button = document.getElementById("scroll-top-btn");
+  const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let frame = 0;
+  const update = () => {
+    frame = 0;
+    const root = document.documentElement;
+    const scrollTop = window.scrollY || root.scrollTop || 0;
+    const scrollable = Math.max(0, root.scrollHeight - window.innerHeight);
+    const progress = scrollable > 0 ? Math.min(1, Math.max(0, scrollTop / scrollable)) : 0;
+    if (bar) bar.style.transform = "scaleX(" + progress.toFixed(4) + ")";
+    if (button) button.classList.toggle("visible", scrollTop > 240);
+  };
+  const schedule = () => {
+    if (frame) return;
+    frame = window.requestAnimationFrame(update);
+  };
+  window.addEventListener("scroll", schedule, { passive: true });
+  window.addEventListener("resize", schedule);
+  window.addEventListener("hashchange", schedule);
+  if (button) {
+    button.addEventListener("click", () => {
+      window.scrollTo({ top: 0, behavior: reducedMotion ? "auto" : "smooth" });
+    });
+  }
+  update();
+})()
+</script>`
+
 export async function buildHtml(markdown, options = {}) {
   const dir = options.dir === "ltr" ? "ltr" : "rtl"
   const lang = options.lang === "en" ? "en" : options.lang === "ar" ? "ar" : dir === "ltr" ? "en" : "ar"
@@ -1769,14 +1988,17 @@ export async function buildHtml(markdown, options = {}) {
 <style>${PAGE_STYLE}</style>
 </head>
 <body>
+<div class="scroll-progress" aria-hidden="true"><div class="scroll-progress-bar" id="scroll-progress-bar"></div></div>
 <button class="copy-md-btn" id="copy-md-btn" type="button" title="Copy Markdown" aria-label="Copy Markdown">${COPY_ICON_SVG}</button>
 <main>
 <article class="markdown" dir="${dir}">
 ${content}
 </article>
 </main>
+<button class="scroll-top-btn" id="scroll-top-btn" type="button" title="Scroll to top" aria-label="Scroll to top">${SCROLL_TOP_ICON_SVG}</button>
 ${VARIABLE_HIGHLIGHT_SCRIPT}
 ${FILE_LINK_SCRIPT}
+${SCROLL_UI_SCRIPT}
 ${mermaidScript}
 ${copyMarkdownScript("copy-md-btn", markdown)}
 </body>

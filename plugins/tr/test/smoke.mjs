@@ -25,6 +25,15 @@ test("renders a standalone RTL page with variable selection support", async () =
   assert.match(html, /var-selected/)
   assert.match(html, /pre code \[data-declaration="true"\]\.var-selected/)
   assert.match(html, /document\.addEventListener\("click"/)
+  assert.match(html, /class="scroll-progress"/)
+  assert.match(html, /id="scroll-progress-bar"/)
+  assert.match(html, /id="scroll-top-btn"/)
+  assert.match(html, /aria-label="Scroll to top"/)
+  assert.match(html, /prefers-reduced-motion/)
+  assert.match(html, /window\.addEventListener\("scroll"/)
+  for (const match of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+    assert.doesNotThrow(() => new Function(match[1]))
+  }
 })
 
 test("detects JavaScript declarations and keeps plain text uncolored", async () => {

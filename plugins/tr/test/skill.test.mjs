@@ -440,6 +440,9 @@ test("builds a multipage skill viewer with folder navigation and rewritten links
   assert.match(html, /data-skill-page="references\/layouts\.md" dir="rtl" lang="ar" hidden>/)
   assert.match(html, /class="tree-file active" data-skill-link="SKILL\.md"/)
   assert.match(html, /id="copy-page-md"/)
+  assert.match(html, /id="scroll-progress-bar"/)
+  assert.match(html, /id="scroll-top-btn"/)
+  assert.match(html, /class="scroll-top-btn"/)
   assert.match(html, /data-skill-link="references\/layouts\.md"/)
   assert.match(html, /<summary dir="ltr">references<\/summary>/)
   assert.match(html, /<summary dir="ltr">android<\/summary>/)
@@ -475,7 +478,8 @@ test("renders mermaid diagrams in skill viewer only when needed", async () => {
     ],
   })
   assert.match(withDiagram, /<figure class="mermaid-figure">/)
-  assert.match(withDiagram, /<pre class="mermaid">graph LR\n  A --&gt; B<\/pre>/)
+  assert.match(withDiagram, /<pre class="mermaid">graph TD\n  A --&gt; B<\/pre>/)
+  assert.match(withDiagram, /<details class="mermaid-source">[\s\S]*graph LR/)
   assert.match(withDiagram, /mermaid\.initialize\(/)
 
   const plain = await buildSkillHtml({

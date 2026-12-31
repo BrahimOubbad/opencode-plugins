@@ -41,8 +41,11 @@ self-contained with its own `package.json`, lockfile, tests, and runtime depende
   resolve against the frontmatter `freedium_url`/`source_url` URL; local file/skill relative images
   are read from the Markdown directory within `assetRoot` and inlined as data URLs), Mermaid diagram block
   rendering (`mermaidScriptBlock` embeds `node_modules/mermaid/dist/mermaid.min.js` only when a
-  page has a `mermaid` fence; dark/strict theme with visible-node rendering and source
-  `<details>` fallback).
+  page has a `mermaid` fence; dark/strict theme with visible-node rendering, per-diagram
+  zoom-out/reset/zoom-in controls, horizontal flowchart `LR`/`RL` directions normalized to `TD`
+  while preserving the original source in `<details>`, and source `<details>` fallback), and shared scroll UI
+  (`SCROLL_UI_SCRIPT`/`PAGE_STYLE`: top progress bar and bottom-right scroll-to-top button in all
+  reader pages).
 - `fileLinks.js`: project file index (`buildProjectFileIndex`, skipping `.git`/`node_modules`/build
   folders), file-reference resolution (absolute, relative, unique bare names), editor template
   normalization and `{file}`/`{relativePath}`/`{project}`/`{line}`/`{column}` substitution.

@@ -12,6 +12,8 @@ import {
   mermaidScriptBlock,
   PAGE_STYLE,
   renderMarkdownDocument,
+  SCROLL_TOP_ICON_SVG,
+  SCROLL_UI_SCRIPT,
   TRANSLATION_MODEL,
   translateToArabic,
   VARIABLE_HIGHLIGHT_SCRIPT,
@@ -1188,6 +1190,7 @@ export async function buildSkillHtml({
 <style>${PAGE_STYLE}${SKILL_PAGE_STYLE}</style>
 </head>
 <body>
+<div class="scroll-progress" aria-hidden="true"><div class="scroll-progress-bar" id="scroll-progress-bar"></div></div>
 <div class="skill-layout" id="skill-layout">
 <aside class="skill-sidebar" id="skill-sidebar" aria-label="Skill files">
 <div class="sidebar-header">
@@ -1208,8 +1211,10 @@ ${pagesHtml}
 </div>
 </main>
 </div>
+<button class="scroll-top-btn" id="scroll-top-btn" type="button" title="Scroll to top" aria-label="Scroll to top">${SCROLL_TOP_ICON_SVG}</button>
 ${VARIABLE_HIGHLIGHT_SCRIPT}
 ${FILE_LINK_SCRIPT}
+${SCROLL_UI_SCRIPT}
 ${mermaidScript}
 ${buildNavigationScript(skillId, defaultPage, pageMarkdowns)}
 </body>
